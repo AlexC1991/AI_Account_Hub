@@ -130,8 +130,15 @@ change functions that close over `hub_core` globals.
 
 ## Provider boundaries
 
-- **Codex**: an isolated `CODEX_HOME` is passed to `codex app-server`. The Node
-  helper warms the selected account and reconciles several rate-limit reads,
+- **Codex**: inactive accounts own an isolated `CODEX_HOME`. The active Desktop
+  account instead has one live `auth.json` in the shared default home; switching
+  transfers that file back to the previous profile and moves the selected login
+  into place atomically. Login, refresh, status, doctor, reset and CLI actions
+  resolve the same runtime home. Legacy duplicate files are reconciled only
+  when their account IDs match, with refresh time and file modification time
+  choosing the newer login. Hub-owned credential operations are serialized.
+  The selected runtime `CODEX_HOME` is passed to `codex app-server`. The Node
+  helper warms the account and reconciles several rate-limit reads,
   because a newly started app-server can briefly expose a default empty window.
   When an exhausted window first appears reset, the Hub preserves the previous
   card and shows Verifying. It polls that account again after one minute and

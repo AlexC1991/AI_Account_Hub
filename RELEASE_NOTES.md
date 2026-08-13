@@ -1,3 +1,45 @@
+# AI Account Hub 1.1.2
+
+Release date: 13 August 2026
+
+Recent Codex authentication behavior exposed a stale-token handling bug that
+could make switching accounts appear to enforce a single active connection.
+The Hub could leave two independently refreshed copies of one login and later
+overwrite a fresh relogin with an older invalidated Desktop credential.
+
+## Codex Desktop Authentication
+
+- Codex Desktop switching now transfers one live credential instead of leaving
+  independently refreshed copies in the profile and shared Desktop homes.
+- Active-account Login, Refresh, Status, Doctor, reset-credit and CLI actions
+  use the same shared credential as Codex Desktop.
+- Legacy duplicate credentials are reconciled by account identity and freshness;
+  a newer relogin is never overwritten by an older Desktop token.
+- Hub-owned credential operations no longer overlap, and current
+  `token_revoked` / invalidated-OAuth errors are reported as login failures.
+- The **In use** marker follows the stable profile home instead of a possibly
+  duplicated or renamed display name.
+
+## Additional Fix
+
+- Cached and offline Statistics views now anchor their date range to the
+  snapshot that produced them, so valid historical rows do not disappear as
+  the wall-clock date advances.
+
+## Verification
+
+- The complete Python and Qt suite passes with 136 tests and one intentional
+  platform skip.
+- The original multi-account failure was reproduced with legacy duplicate
+  credentials, and the corrected switch flow was verified with a live account.
+
+## Install Or Upgrade
+
+Download and extract `AI-Account-Hub-1.1.2-windows-x64.zip`. Existing profiles,
+history, and account labels under `%USERPROFILE%\.codex-account-launcher` are
+reused automatically. The first **Open Desktop** switch safely reconciles any
+duplicate credentials left by an older Hub version.
+
 # AI Account Hub 1.1.1
 
 Release date: 13 July 2026

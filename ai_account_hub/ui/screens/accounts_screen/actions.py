@@ -21,6 +21,9 @@ class _ActionsMixin:
             return False
         if self._worker is not None and self._worker.isRunning():
             return False
+        if self._action_worker is not None and self._action_worker.isRunning():
+            self._append_log("Wait for the current account action to finish before refreshing.")
+            return False
         if not profiles:
             return False
         self._append_log(message)
@@ -148,6 +151,20 @@ class _ActionsMixin:
             return
         if profile is None:
             QMessageBox.information(self, "No account", "Select an account first.")
+            return
+
+        credential_actions = {
+            "login", "device", "cli", "status", "doctor", "use_reset",
+            "desktop", "restore",
+        }
+        if (
+            key in credential_actions
+            and self._worker is not None
+            and self._worker.isRunning()
+        ):
+            message = "Wait for account refresh to finish before changing or opening a login."
+            self._append_log(message)
+            QMessageBox.information(self, "Refresh in progress", message)
             return
 
         # fast, inline actions

@@ -13,8 +13,13 @@ blocks.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
+import shutil
+import tempfile
+import threading
 from pathlib import Path
 
 from ai_account_hub import core as L
@@ -26,6 +31,11 @@ from ai_account_hub.engine_claude_desktop import _ClaudeDesktopMixin
 
 
 class HubEngine(_ClaudeDesktopMixin):
+    # Refresh/reset helpers and Desktop switching can be launched from separate
+    # Qt workers.  They must never move an auth cache while another Hub-owned
+    # process is reading or refreshing it.
+    _codex_operation_lock = threading.RLock()
+
     def __init__(self) -> None:
         self.codex_cli_path = ""
         self.codex_desktop_path = ""
@@ -169,18 +179,23 @@ class HubEngine(_ClaudeDesktopMixin):
         return self._refresh_codex(profile)
 
     def _refresh_codex(self, profile: dict) -> dict:
+        with self._codex_operation_lock:
+            return self._refresh_codex_locked(profile)
+
+    def _refresh_codex_locked(self, profile: dict) -> dict:
         if not self.node_path:
             raise RuntimeError(self.node_error or "Node.js was not found.")
         if not self.codex_cli_path:
             raise RuntimeError(self.codex_cli_error or "codex.exe was not found.")
         if not L.HELPER_PATH.exists():
             raise RuntimeError(f"Missing limits helper: {L.HELPER_PATH}")
-        L.ensure_file_credential_store(profile)
+        codex_home = self._codex_runtime_home(profile)
+        L.ensure_file_credential_store({"codexHome": str(codex_home), "workspace": str(profile.get("workspace") or L.DEFAULT_WORKSPACE)})
         workspace = Path(str(profile.get("workspace") or L.DEFAULT_WORKSPACE))
         workspace.mkdir(parents=True, exist_ok=True)
         process = L.run_capture(
             self.node_path,
-            [str(L.HELPER_PATH), self.codex_cli_path, str(profile.get("codexHome")), str(workspace), "read"],
+            [str(L.HELPER_PATH), self.codex_cli_path, str(codex_home), str(workspace), "read"],
             workspace, timeout=45,
         )
         stdout = process.stdout.strip()
@@ -425,9 +440,10 @@ class HubEngine(_ClaudeDesktopMixin):
         # codex
         if not self.codex_cli_path:
             return False, self.codex_cli_error or "codex.exe was not found."
-        L.ensure_file_credential_store(profile)
+        codex_home = self._codex_runtime_home(profile)
+        L.ensure_file_credential_store({"codexHome": str(codex_home), "workspace": str(ws)})
         device_arg = " --device-auth" if device else ""
-        script = (f"$env:CODEX_HOME = {L.quote_ps(profile.get('codexHome'))}\n"
+        script = (f"$env:CODEX_HOME = {L.quote_ps(codex_home)}\n"
                   'Write-Host "CODEX_HOME=$env:CODEX_HOME"\n'
                   f"& {L.quote_ps(self.codex_cli_path)} login{device_arg}\n"
                   'Write-Host ""\nWrite-Host "Login finished. Use Refresh or Status to verify."\n')
@@ -479,8 +495,9 @@ class HubEngine(_ClaudeDesktopMixin):
         # codex
         if not self.codex_cli_path:
             return False, self.codex_cli_error or "codex.exe was not found."
-        L.ensure_file_credential_store(profile)
-        script = (f"$env:CODEX_HOME = {L.quote_ps(profile.get('codexHome'))}\n"
+        codex_home = self._codex_runtime_home(profile)
+        L.ensure_file_credential_store({"codexHome": str(codex_home), "workspace": str(ws)})
+        script = (f"$env:CODEX_HOME = {L.quote_ps(codex_home)}\n"
                   'Write-Host "CODEX_HOME=$env:CODEX_HOME"\n'
                   f"& {L.quote_ps(self.codex_cli_path)}\n")
         return self._pwsh(f"Codex CLI - {name}", script, ws), f"Opened CLI for {name}."
@@ -515,6 +532,87 @@ class HubEngine(_ClaudeDesktopMixin):
             return json.loads(L.DESKTOP_ACTIVE_PROFILE_PATH.read_text(encoding="utf-8-sig"))
         except Exception:
             return {}
+
+    @staticmethod
+    def _auth_snapshot(path: Path) -> dict:
+        """Read non-secret metadata used to choose the newest auth cache."""
+        snapshot = {
+            "path": path,
+            "exists": path.exists(),
+            "accountId": "",
+            "lastRefresh": None,
+            "modifiedNs": 0,
+            "digest": "",
+        }
+        if not snapshot["exists"]:
+            return snapshot
+        try:
+            raw = path.read_bytes()
+            payload = json.loads(raw.decode("utf-8-sig"))
+            tokens = payload.get("tokens") if isinstance(payload, dict) else {}
+            if isinstance(tokens, dict):
+                snapshot["accountId"] = str(tokens.get("account_id") or "").strip()
+            snapshot["lastRefresh"] = L.parse_iso_datetime(payload.get("last_refresh")) if isinstance(payload, dict) else None
+            snapshot["digest"] = hashlib.sha256(raw).hexdigest()
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError, ValueError):
+            pass
+        try:
+            snapshot["modifiedNs"] = path.stat().st_mtime_ns
+        except OSError:
+            pass
+        return snapshot
+
+    @staticmethod
+    def _auth_freshness(snapshot: dict) -> tuple[float, int]:
+        refreshed = snapshot.get("lastRefresh")
+        modified_ns = int(snapshot.get("modifiedNs") or 0)
+        refreshed_at = refreshed.timestamp() if refreshed is not None else 0.0
+        # Some older Codex builds wrote locale-formatted ``last_refresh``
+        # values.  File mtime is therefore an equal freshness signal, not only
+        # a tie-breaker after a parseable timestamp.
+        return max(refreshed_at, modified_ns / 1_000_000_000), modified_ns
+
+    @staticmethod
+    def _transfer_auth(source: Path, target: Path) -> None:
+        """Atomically transfer the one live auth cache, including cross-drive."""
+        if L.same_path(source, target):
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+        os.close(fd)
+        temporary = Path(temporary_name)
+        try:
+            shutil.copy2(source, temporary)
+            os.replace(temporary, target)
+            source.unlink()
+        finally:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
+
+    def _profile_owns_desktop(self, profile: dict) -> bool:
+        marker_home = str(self._active_desktop_marker().get("codexHome") or "").strip()
+        profile_home = str(profile.get("codexHome") or "").strip()
+        return bool(marker_home and profile_home and L.same_path(marker_home, profile_home))
+
+    def _codex_runtime_home(self, profile: dict) -> Path:
+        """Select the only writable credential home for a Codex operation."""
+        profile_home = Path(str(profile.get("codexHome") or "")).expanduser()
+        if not self._profile_owns_desktop(profile):
+            return profile_home
+
+        default = self._auth_snapshot(L.default_auth_path())
+        saved = self._auth_snapshot(L.profile_auth_path(profile))
+        if default["exists"]:
+            default_account = str(default.get("accountId") or "")
+            saved_account = str(saved.get("accountId") or "")
+            if not saved["exists"] or not default_account or not saved_account or default_account == saved_account:
+                return Path(L.DEFAULT_CODEX_HOME)
+
+        # A mismatched Desktop account means the marker is stale. Never route a
+        # different account through that cache merely because the marker exists.
+        return profile_home
 
     def _stop_codex_desktop(self) -> str:
         script = r"""
@@ -577,7 +675,6 @@ Write-Output "Stopped $($matches.Count) Codex Desktop process(es). Graceful: $cl
         return proc.stdout.strip() or proc.stderr.strip() or "Desktop process check completed."
 
     def _sync_active_back(self) -> str:
-        import shutil
         if not L.DESKTOP_ACTIVE_PROFILE_PATH.exists():
             return ""
         default_auth = L.default_auth_path()
@@ -589,12 +686,29 @@ Write-Output "Stopped $($matches.Count) Codex Desktop process(es). Graceful: $cl
             return "Previous marker had no CODEX_HOME; skipping save-back."
         target = Path(home)
         target.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(default_auth, target / "auth.json")
-        return f"Saved current desktop auth back to {marker.get('name') or 'previous profile'}."
+        target_auth = target / "auth.json"
+        if L.same_path(default_auth, target_auth):
+            return "The active profile already uses the shared Codex Desktop home."
+        desktop = self._auth_snapshot(default_auth)
+        saved = self._auth_snapshot(target_auth)
+        owner = marker.get("name") or "previous profile"
+
+        if saved["exists"]:
+            desktop_account = str(desktop.get("accountId") or "")
+            saved_account = str(saved.get("accountId") or "")
+            if desktop_account and saved_account and desktop_account != saved_account:
+                return f"Kept {owner}'s newer login; Desktop held a different account and was not saved over it."
+            if self._auth_freshness(saved) > self._auth_freshness(desktop):
+                return f"Kept {owner}'s newer login; skipped the older Desktop credential."
+            if saved.get("digest") == desktop.get("digest"):
+                default_auth.unlink()
+                return f"Returned {owner}'s unchanged Desktop login to its profile."
+
+        self._transfer_auth(default_auth, target_auth)
+        return f"Returned the current Desktop login to {owner}."
 
     def _clear_default_auth(self) -> str:
         import datetime as dt
-        import shutil
         L.ensure_file_credential_store({"codexHome": str(L.DEFAULT_CODEX_HOME), "workspace": str(L.DEFAULT_WORKSPACE)})
         auth_path = L.default_auth_path()
         backed = ""
@@ -610,8 +724,6 @@ Write-Output "Stopped $($matches.Count) Codex Desktop process(es). Graceful: $cl
         return f"Cleared default Codex desktop auth locally (no token revoked). Backup: {backed or 'none'}."
 
     def _sync_profile_to_default(self, profile: dict) -> str:
-        import json
-        import shutil
         L.ensure_file_credential_store(profile)
         L.ensure_file_credential_store({"codexHome": str(L.DEFAULT_CODEX_HOME), "workspace": str(profile.get("workspace") or L.DEFAULT_WORKSPACE)})
         profile_auth = L.profile_auth_path(profile)
@@ -623,10 +735,10 @@ Write-Output "Stopped $($matches.Count) Codex Desktop process(es). Graceful: $cl
         current = L.default_auth_path()
         if current.exists() and not backup_auth.exists():
             shutil.copy2(current, backup_auth)
-        shutil.copy2(profile_auth, current)
+        self._transfer_auth(profile_auth, current)
         marker = {"name": str(profile.get("name", "Account")), "codexHome": str(profile.get("codexHome")), "syncedAtUtc": L.iso_utc_now()}
         L.DESKTOP_ACTIVE_PROFILE_PATH.write_text(json.dumps(marker, indent=2), encoding="utf-8")
-        return f"Synced {profile.get('name','Account')} auth into the default Codex desktop home."
+        return f"Transferred {profile.get('name','Account')} login into Codex Desktop as its single live credential."
 
     def _codex_desktop_activation_info(self) -> dict[str, str]:
         """Resolve the installed Store app through its current manifest.
@@ -738,6 +850,10 @@ Write-Output "Opened installed Codex Desktop package $packageName."
         return output or f"Opened installed Codex Desktop package {package_name}."
 
     def codex_switch_desktop(self, profile: dict) -> tuple[bool, str]:
+        with self._codex_operation_lock:
+            return self._codex_switch_desktop_locked(profile)
+
+    def _codex_switch_desktop_locked(self, profile: dict) -> tuple[bool, str]:
         if L.provider_key(profile) != "codex":
             return self.action_desktop(profile)
         if not L.has_profile_auth(profile):
@@ -783,7 +899,7 @@ Write-Output "Opened installed Codex Desktop package $packageName."
             f"Codex Desktop activation: {desktop_target}",
             f"Codex Desktop executable: {desktop_executable}",
             "",
-            "Planned: verify login, stop processes, save-back, clear+backup default, copy profile auth, relaunch.",
+            "Planned: verify login, stop processes, return the active credential, transfer the selected login, relaunch.",
         ]
         return True, "\n".join(lines)
 
