@@ -297,7 +297,16 @@ def is_limit_exhausted(value: object) -> bool:
 
 def is_revoked_token_message(text: object) -> bool:
     haystack = str(text or "").lower()
-    return "refresh token was revoked" in haystack or "access token could not be refreshed" in haystack
+    return any(
+        marker in haystack
+        for marker in (
+            "refresh token was revoked",
+            "access token could not be refreshed",
+            "token_revoked",
+            "authentication token has been invalidated",
+            "invalidated oauth token",
+        )
+    )
 
 
 def is_not_logged_in_message(text: object) -> bool:
@@ -718,8 +727,35 @@ def default_auth_path() -> Path:
     return DEFAULT_CODEX_HOME / "auth.json"
 
 
+def same_path(left: str | Path, right: str | Path) -> bool:
+    """Compare local paths without requiring either target to exist."""
+    try:
+        return Path(left).expanduser().resolve(strict=False) == Path(right).expanduser().resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        return str(Path(left).expanduser()).casefold() == str(Path(right).expanduser()).casefold()
+
+
+def active_codex_auth_path(profile: dict) -> Path | None:
+    """Return the shared auth cache when this profile currently owns Desktop.
+
+    An active Codex profile deliberately has no independently writable auth
+    file in its private ``CODEX_HOME``.  Its one live credential belongs to the
+    shared Desktop home until the Hub switches away from that profile.
+    """
+    try:
+        marker = json.loads(DESKTOP_ACTIVE_PROFILE_PATH.read_text(encoding="utf-8-sig"))
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    marker_home = str(marker.get("codexHome") or "").strip() if isinstance(marker, dict) else ""
+    profile_home = str(profile.get("codexHome") or "").strip()
+    if marker_home and profile_home and same_path(marker_home, profile_home):
+        return default_auth_path()
+    return None
+
+
 def has_profile_auth(profile: dict) -> bool:
-    return profile_auth_path(profile).exists()
+    active_auth = active_codex_auth_path(profile)
+    return bool(active_auth and active_auth.exists()) or profile_auth_path(profile).exists()
 
 
 def cooldown_remaining(profile: dict) -> dt.timedelta:

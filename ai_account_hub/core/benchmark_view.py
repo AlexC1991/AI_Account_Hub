@@ -199,7 +199,35 @@ def build_benchmark_view(
 ) -> dict:
     """Create model-only chart data; account selection remains an input filter."""
     selected_models = {str(value).lower() for value in (model_keys or []) if value}
-    cutoff = (dt.date.today() - dt.timedelta(days=max(1, int(days)) - 1)).isoformat()
+    # A view belongs to the snapshot that produced it. Anchoring an older or
+    # cached snapshot to the wall clock makes its 7/30/90-day rows disappear as
+    # tests, exports, and offline reports age. Live snapshots already carry the
+    # current generation time, so this remains current in normal operation.
+    view_day = dt.date.today()
+    generated_at = str(snapshot.get("generatedAtUtc") or "").strip()
+    if generated_at:
+        try:
+            view_day = dt.datetime.fromisoformat(
+                generated_at.replace("Z", "+00:00")
+            ).date()
+        except ValueError:
+            pass
+    else:
+        # Legacy/in-memory snapshots may not have generation metadata. Their
+        # latest observed day is the least surprising stable anchor.
+        observed_days = [
+            str(day)
+            for row in snapshot.get("modelUsageRows", [])
+            if isinstance(row, dict)
+            for day in (row.get("days") or {})
+            if str(day)
+        ]
+        if observed_days:
+            try:
+                view_day = dt.date.fromisoformat(max(observed_days))
+            except ValueError:
+                pass
+    cutoff = (view_day - dt.timedelta(days=max(1, int(days)) - 1)).isoformat()
     groups: dict[str, dict] = {}
     provider_accounts: dict[str, set[str]] = defaultdict(set)
     mode = (

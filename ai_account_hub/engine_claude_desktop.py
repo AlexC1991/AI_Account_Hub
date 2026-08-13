@@ -833,13 +833,15 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
     def action_status(self, profile: dict) -> tuple[bool, str]:
         provider = L.provider_key(profile)
         if provider == "codex":
-            if not self.codex_cli_path:
-                return False, self.codex_cli_error or "codex.exe not found."
-            L.ensure_file_credential_store(profile)
-            ws = self._workspace(profile)
-            proc = L.run_capture(self.codex_cli_path, ["login", "status"], ws, env={"CODEX_HOME": str(profile.get("codexHome"))}, timeout=60)
-            out = "\n\n".join(p for p in (f"Exit code: {proc.returncode}", proc.stdout.strip(), proc.stderr.strip()) if p)
-            return True, f"Status for {profile.get('name','Account')}:\n{out}"
+            with self._codex_operation_lock:
+                if not self.codex_cli_path:
+                    return False, self.codex_cli_error or "codex.exe not found."
+                codex_home = self._codex_runtime_home(profile)
+                L.ensure_file_credential_store({"codexHome": str(codex_home), "workspace": str(profile.get("workspace") or L.DEFAULT_WORKSPACE)})
+                ws = self._workspace(profile)
+                proc = L.run_capture(self.codex_cli_path, ["login", "status"], ws, env={"CODEX_HOME": str(codex_home)}, timeout=60)
+                out = "\n\n".join(p for p in (f"Exit code: {proc.returncode}", proc.stdout.strip(), proc.stderr.strip()) if p)
+                return True, f"Status for {profile.get('name','Account')}:\n{out}"
         result = self.refresh_profile(profile)
         self.record_history(profile, "status")
         return bool(result.get("ok")), f"{L.provider_label(profile)} status for {profile.get('name','Account')}: {'Ready' if result.get('ok') else profile.get('lastLimitsError','Not ready')}"
@@ -848,12 +850,14 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
         provider = L.provider_key(profile)
         ws = self._workspace(profile)
         if provider == "codex":
-            if not self.codex_cli_path:
-                return False, "codex.exe not found."
-            L.ensure_file_credential_store(profile)
-            proc = L.run_capture(self.codex_cli_path, ["doctor", "--summary"], ws, env={"CODEX_HOME": str(profile.get("codexHome"))}, timeout=90)
-            out = "\n\n".join(p for p in (f"Exit code: {proc.returncode}", proc.stdout.strip(), proc.stderr.strip()) if p)
-            return True, f"Doctor for {profile.get('name','Account')}:\n{out}"
+            with self._codex_operation_lock:
+                if not self.codex_cli_path:
+                    return False, "codex.exe not found."
+                codex_home = self._codex_runtime_home(profile)
+                L.ensure_file_credential_store({"codexHome": str(codex_home), "workspace": str(profile.get("workspace") or L.DEFAULT_WORKSPACE)})
+                proc = L.run_capture(self.codex_cli_path, ["doctor", "--summary"], ws, env={"CODEX_HOME": str(codex_home)}, timeout=90)
+                out = "\n\n".join(p for p in (f"Exit code: {proc.returncode}", proc.stdout.strip(), proc.stderr.strip()) if p)
+                return True, f"Doctor for {profile.get('name','Account')}:\n{out}"
         if provider == "claude":
             if L.claude_desktop_only(profile):
                 return False, "Claude Code Doctor is disabled for Desktop-only accounts. Use Refresh to verify the saved Desktop session."
@@ -914,15 +918,20 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
             return False, f"Could not open {label}: {error}"
 
     def use_reset_credit(self, profile: dict) -> tuple[bool, str]:
+        with self._codex_operation_lock:
+            return self._use_reset_credit_locked(profile)
+
+    def _use_reset_credit_locked(self, profile: dict) -> tuple[bool, str]:
         # Codex-only: refresh with consume-reset action via the node helper.
         if L.provider_key(profile) != "codex":
             return False, "Reset credits are a Codex-only feature."
         if not self.node_path or not self.codex_cli_path or not L.HELPER_PATH.exists():
             return False, "Codex CLI, Node.js, and the limits helper are required."
         import json
-        L.ensure_file_credential_store(profile)
+        codex_home = self._codex_runtime_home(profile)
+        L.ensure_file_credential_store({"codexHome": str(codex_home), "workspace": str(profile.get("workspace") or L.DEFAULT_WORKSPACE)})
         ws = self._workspace(profile)
-        proc = L.run_capture(self.node_path, [str(L.HELPER_PATH), self.codex_cli_path, str(profile.get("codexHome")), str(ws), "consume-reset"], ws, timeout=45)
+        proc = L.run_capture(self.node_path, [str(L.HELPER_PATH), self.codex_cli_path, str(codex_home), str(ws), "consume-reset"], ws, timeout=45)
         stdout = proc.stdout.strip()
         if not stdout:
             return False, proc.stderr.strip() or "No output from limits helper."
@@ -937,4 +946,3 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
             "alreadyRedeemed": "Reset request already redeemed. Limits refreshed.",
         }
         return bool(result.get("ok", True)), f"{profile.get('name','Account')}: {messages.get(outcome, f'Outcome: {outcome}')}"
-

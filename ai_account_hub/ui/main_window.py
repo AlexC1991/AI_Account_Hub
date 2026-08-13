@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from ai_account_hub import data
+from ai_account_hub import core as L
 from ai_account_hub.ui.theme import ThemeManager
 from ai_account_hub.ui.tokens import DEFAULT_THEME, THEMES
 from ai_account_hub.ui.widgets import NetworkLogo, SegmentedSlider, Spinner, TitleBar, make_button, network_icon
@@ -244,12 +245,18 @@ class MainWindow(QWidget):
 
     def _active_profile_ids(self, profiles: list[dict]) -> set[str]:
         active_ids: set[str] = set()
-        active_name = self.accounts._desktop_active_name()
-        if active_name:
+        active = self.accounts._desktop_active_profile()
+        active_home = str(active.get("codexHome") or "").strip()
+        active_name = str(active.get("name") or active.get("profileName") or "").strip()
+        if active_home or active_name:
             for profile in profiles:
+                profile_home = str(profile.get("codexHome") or "").strip()
                 if (
                     data.provider_key(profile) == "codex"
-                    and str(profile.get("name") or "").strip() == active_name
+                    and (
+                        bool(active_home and profile_home and L.same_path(active_home, profile_home))
+                        or (not active_home and str(profile.get("name") or "").strip() == active_name)
+                    )
                 ):
                     active_ids.add(data.profile_id(profile))
 

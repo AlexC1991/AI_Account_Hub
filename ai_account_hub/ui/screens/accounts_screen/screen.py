@@ -69,25 +69,31 @@ class AccountsScreen(_DataMixin, _ActionsMixin, QWidget):
         grid.addWidget(self._build_right(), 0)
         outer.addWidget(body, 1)
 
-    def _desktop_active_name(self) -> str:
-        """Name of the account currently active in Codex Desktop, or ''."""
+    def _desktop_active_profile(self) -> dict:
+        """Stable identity of the account currently active in Codex Desktop."""
         try:
             path = L.DESKTOP_ACTIVE_PROFILE_PATH
             if path.exists():
                 info = json.loads(path.read_text(encoding="utf-8"))
-                return str(info.get("name") or info.get("profileName") or "").strip()
+                return info if isinstance(info, dict) else {}
         except Exception:
             pass
-        return ""
+        return {}
 
     def _apply_desktop_active(self) -> None:
         """Mark the Codex account currently loaded in the official desktop app."""
-        active = self._desktop_active_name()
+        active = self._desktop_active_profile()
+        active_home = str(active.get("codexHome") or "").strip()
+        active_name = str(active.get("name") or active.get("profileName") or "").strip()
         for card in self._cards.values():
+            profile_home = str(card.profile.get("codexHome") or "").strip()
             in_use = (
-                bool(active)
+                bool(active_home or active_name)
                 and data.provider_key(card.profile) == "codex"
-                and str(card.profile.get("name", "")).strip() == active
+                and (
+                    bool(active_home and profile_home and L.same_path(active_home, profile_home))
+                    or (not active_home and str(card.profile.get("name", "")).strip() == active_name)
+                )
             )
             card.set_in_use(in_use)
 
