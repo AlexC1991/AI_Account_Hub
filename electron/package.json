@@ -1,7 +1,7 @@
 {
   "name": "ai-account-hub-electron",
   "version": "1.2.0",
-  "description": "AI Account Hub's Electron desktop edition",
+  "description": "AI Account Hub desktop app",
   "author": "AI Account Hub",
   "private": true,
   "main": "src/main.cjs",
@@ -19,7 +19,7 @@
   },
   "build": {
     "appId": "com.aiaccounthub.electron",
-    "productName": "AI Account Hub Electron",
+    "productName": "AI Account Hub",
     "directories": {
       "output": "dist"
     },
@@ -42,7 +42,7 @@
       "signExecutable": false
     },
     "nsis": {
-      "artifactName": "AI-Account-Hub-Electron-${version}-Setup.${ext}",
+      "artifactName": "AI-Account-Hub-${version}-Setup.${ext}",
       "oneClick": false,
       "installerIcon": "src/assets/hub.ico",
       "uninstallerIcon": "src/assets/hub.ico",
