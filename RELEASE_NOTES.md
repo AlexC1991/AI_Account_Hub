@@ -2,9 +2,9 @@
 
 Release date: 6 December 2026
 
-This release ships two editions from one shared backend: the Qt app you know
-(portable ZIP) and a new Electron desktop edition (installer). Both read the
-same profiles, history and plan records, so you can switch between them.
+This release comes in two forms: the portable app you know (ZIP) and a new
+installed desktop app (Setup). Both read the same profiles, history and plan
+records, so you can switch between them.
 
 ## Grok Build Replaces Cursor
 
@@ -50,9 +50,9 @@ A new page that answers whether a model actually does the work:
   and tokens per 1% of the weekly allowance, which shows how much further one
   plan stretched than another.
 - For Grok, days with and without Grok Build work separate Grok Build from Grok
-  Bot use of the shared allowance (Electron edition).
+  Bot use of the shared allowance (installed app).
 
-## Electron Edition
+## Installed Desktop App
 
 - New Windows installer with the Accounts, Statistics (Overview, Behaviour,
   Agents, Limits, Models, Sessions, Tasks, Cache & Context, Compare,
@@ -70,9 +70,11 @@ A new page that answers whether a model actually does the work:
 
 ## Install Or Upgrade
 
-- **Qt edition**: download and extract `AI-Account-Hub-1.2.0-windows-x64.zip`
+- **Portable app**: download and extract `AI-Account-Hub-1.2.0-windows-x64.zip`
   and run `AI-Account-Hub.exe`.
-- **Electron edition**: run `AI-Account-Hub-Electron-1.2.0-Setup.exe`.
+- **Installed app**: run `AI-Account-Hub-1.2.0-Setup.exe`.
+  If an earlier test build of the app is running in the system tray, quit it
+  first: only one copy of the app runs at a time.
 - Existing profiles and history under `%USERPROFILE%\.codex-account-launcher`
   are reused automatically by both editions.
 

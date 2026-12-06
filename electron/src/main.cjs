@@ -63,9 +63,10 @@ function preferenceSnapshot() {
     startWithWindows:startsWithWindows(),startWithWindowsAvailable:process.platform === 'win32' && app.isPackaged && !demo};
 }
 
-app.setName('AI Account Hub Electron');
+app.setName('AI Account Hub');
 app.setAppUserModelId('com.aiaccounthub.electron');
-if (demo) app.setPath('userData', path.join(app.getPath('appData'), 'AI Account Hub Electron Demo'));
+// Settings stay in the folder earlier builds used, so renaming the app keeps them.
+app.setPath('userData', path.join(app.getPath('appData'), demo ? 'AI Account Hub Electron Demo' : 'AI Account Hub Electron'));
 
 function runBackend(request, onMessage) {
   const execute = () => new Promise((resolve, reject) => {
@@ -218,7 +219,7 @@ function openWindow() {
   }
   window = new BrowserWindow({
     width: 1500, height: 920, minWidth: 740, minHeight: 520,
-    title: 'AI Account Hub Electron', backgroundColor: '#181818', icon:currentIcon || icon, show: false,
+    title: 'AI Account Hub', backgroundColor: '#181818', icon:currentIcon || icon, show: false,
     webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: path.join(__dirname, 'preload.cjs') }
   });
@@ -301,7 +302,7 @@ function wire() {
           type: 'warning', title: uploading ? 'Share analytics' : 'Withdraw Community data',
           message: daily ? 'Send the previewed aggregate and allow daily anonymous usage submissions while this Hub runs?' :
             uploading ? 'Send the anonymous aggregate shown in the preview?' :
-            'Withdraw submissions made by this Electron installation?',
+            'Withdraw submissions made by this installation?',
           buttons: ['Cancel', daily ? 'Enable daily sharing' : uploading ? 'Send once' : 'Withdraw'], defaultId: 0, cancelId: 0
         });
         if (result.response !== 1) return { ok: true, data: { canceled: true } };
