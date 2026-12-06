@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, QRect, Qt, QTimer, Signal
+import logging
+import time
+from dataclasses import dataclass
+
+from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -23,8 +27,10 @@ from PySide6.QtWidgets import (
 
 from ai_account_hub import core as L
 from ai_account_hub import data
+from ai_account_hub import platform_adapter
+from ai_account_hub import tray_anchor
 from ai_account_hub.ui.account_notifications import AccountNotification
-from ai_account_hub.ui.signal_rail import SignalRailManager
+from ai_account_hub.ui.signal_rail import SignalRailManager, _corner_point
 from ai_account_hub.ui.tokens import severity_color
 from ai_account_hub.ui.widgets import (
     Avatar,
@@ -49,6 +55,14 @@ TRAY_SETTING_DEFAULTS = {
     "trayExcludedAccounts": [],
 }
 TRAY_WIDGET_WIDTHS = (300, 320, 360)
+# A tray click that arrives right after the flyout closed because it lost
+# focus is the same click that took the focus away: treat it as "close".
+_REOPEN_GRACE_S = 0.6
+# The context menu is itself a tray activation; allow the time it takes to
+# pick "Show Best Next" before falling back to the corner.
+_MENU_ACTIVATION_MAX_AGE_MS = 30000
+
+_logger = logging.getLogger(__name__)
 
 
 def _setting_bool(value: object, default: bool) -> bool:
@@ -401,6 +415,68 @@ def _left_text(value: float | None) -> str:
     return "Not exposed" if value is None else f"{value:.0f}%"
 
 
+@dataclass(frozen=True)
+class TrayMenuEntry:
+    """One account line of the tray context menu."""
+
+    pid: str
+    text: str
+    enabled: bool
+
+
+def _menu_escape(text: str) -> str:
+    # QAction treats "&" as a mnemonic marker.
+    return str(text).replace("&", "&&")
+
+
+def tray_menu_entry_text(profile: dict, in_use_id: str | set[str] = "") -> str:
+    """``● Name — Ready · 5h 62% · wk 40%`` or ``○ Name — Not Ready 2h 05m``."""
+
+    state = data.account_state(profile)
+    status_text, _kind = _status(profile, in_use_id)
+    usable = state == "ready"
+    parts = [status_text]
+    if usable:
+        weekly, session, _usable = remaining_capacity(profile)
+        if session is not None:
+            parts.append(f"5h {session:.0f}%")
+        if weekly is not None:
+            parts.append(f"wk {weekly:.0f}%")
+    name = str(profile.get("name") or "Account")
+    dot = "●" if usable else "○"
+    return f"{dot} {name} — " + " · ".join(parts)
+
+
+def tray_menu_model(
+    profiles: list[dict],
+    in_use_id: str | set[str] = "",
+    settings: dict | None = None,
+) -> tuple[str, list[TrayMenuEntry]]:
+    """Header line and per-account entries, in Best Next order.
+
+    Uses the same visibility filter and ranking as the Best Next popup, so the
+    menu stays useful when no popup can be shown.
+    """
+
+    visible = visible_tray_profiles(profiles, settings)
+    ranked = rank_profiles(visible, in_use_id)
+    if ranked:
+        header = f"Best next: {ranked[0].get('name') or 'Account'}"
+    elif profiles:
+        header = "Best next: no visible accounts"
+    else:
+        header = "Best next: no accounts yet"
+    entries = [
+        TrayMenuEntry(
+            data.profile_id(profile),
+            tray_menu_entry_text(profile, in_use_id),
+            data.account_state(profile) == "ready",
+        )
+        for profile in ranked
+    ]
+    return header, entries
+
+
 class _TrayAccountRow(QPushButton):
     selected = Signal(str)
 
@@ -462,10 +538,36 @@ class BestNextTrayPopup(QWidget):
     switch_requested = Signal(str)
 
     def __init__(self, theme_manager, settings: dict | None = None) -> None:
-        super().__init__(
-            None,
-            Qt.Popup | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint,
+        # Qt.Popup needs a mapped transient parent and a triggering input
+        # event on Wayland; opened from a StatusNotifierItem tray (or with the
+        # main window hidden) it never maps. There the chooser is a small
+        # frameless top-level that the compositor places and that hides itself
+        # when it loses focus, matching the popup's click-away behaviour.
+        adapter = platform_adapter.current()
+        self._toplevel_mode = adapter.is_wayland()
+        # Under XWayland on COSMIC only override-redirect windows keep the
+        # position the Hub asks for. Qt.Popup already is one; the explicit
+        # bypass hint also makes Qt give it X focus directly instead of asking
+        # the window manager, which ignores activation of such windows.
+        self._x11_flyout = (not self._toplevel_mode) and adapter.overlays_bypass_window_manager()
+        flags = (
+            Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+            if self._toplevel_mode
+            else Qt.Popup | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
         )
+        if self._x11_flyout:
+            flags |= Qt.X11BypassWindowManagerHint
+        super().__init__(None, flags)
+        self._was_active = False
+        self._focus_seen = False
+        self.hidden_by_focus_loss_at = 0.0
+        self._anchor_deadline = 0.0
+        self._handoff_done = False
+        self._focus_watch = QTimer(self)
+        self._focus_watch.setInterval(40)
+        self._focus_watch.timeout.connect(self._check_x11_focus)
+        if self._toplevel_mode:
+            self.setWindowTitle("Best Next - AI Account Hub")
         self.setObjectName("trayPopup")
         self._settings = normalize_tray_settings(settings)
         self.setFixedWidth(self._settings["trayWidgetWidth"])
@@ -481,6 +583,95 @@ class BestNextTrayPopup(QWidget):
         self._next_rows: list[_TrayAccountRow] = []
         self._build()
         self.apply_settings(self._settings)
+
+    def showEvent(self, event) -> None:
+        self._was_active = False
+        super().showEvent(event)
+        if self._x11_flyout:
+            self._focus_seen = False
+            self._handoff_done = False
+            self._anchor_deadline = time.monotonic() + 1.5
+            QTimer.singleShot(0, self.grab_x11_focus)
+            self._focus_watch.start()
+
+    def hideEvent(self, event) -> None:
+        self._focus_watch.stop()
+        if self._x11_flyout:
+            from ai_account_hub.ui import x11_focus
+
+            x11_focus.unmap_keyboard_anchor()
+        super().hideEvent(event)
+
+    def grab_x11_focus(self) -> None:
+        """Give the override-redirect flyout the real keyboard (Esc, Tab, Enter).
+
+        The compositor only sends keys to XWayland while one of its managed
+        windows is active, so a 1x1 managed anchor is mapped first; once the
+        compositor has activated it, ``_check_x11_focus`` moves the X focus on
+        to the flyout (see ``x11_focus``).
+        """
+
+        if not (self._x11_flyout and self.isVisible()):
+            return
+        from ai_account_hub.ui import x11_focus
+
+        x11_focus.focus_window(int(self.winId()))
+        # Same X11 app id as the main window (LinuxAdapter.prepare_main_window).
+        x11_focus.map_keyboard_anchor(
+            (platform_adapter.DESKTOP_FILE_NAME, platform_adapter.DESKTOP_FILE_NAME), "AI Account Hub"
+        )
+
+    def _check_x11_focus(self) -> None:
+        # Flyout behaviour: close once the focus moves to any other window
+        # (another app, the Hub dashboard, the desktop). COSMIC sets the X
+        # focus to None when a Wayland window is activated, and clicks on
+        # Wayland surfaces never reach XWayland's pointer grab, so the focus
+        # change is the reliable "clicked outside" signal.
+        if not self.isVisible():
+            self._focus_watch.stop()
+            return
+        from ai_account_hub.ui import x11_focus
+
+        focused = x11_focus.input_focus()
+        if focused is None:
+            self._focus_watch.stop()
+            return
+        popup = int(self.winId())
+        anchor = x11_focus.keyboard_anchor_id()
+        if anchor and focused == anchor:
+            # The compositor activated the anchor: XWayland has the keyboard.
+            x11_focus.focus_window(popup)
+            self._handoff_done = True
+            return
+        if focused == popup:
+            # Only count it once the anchor handoff happened: until then the
+            # compositor may briefly clear the X focus while it deactivates
+            # the previous window.
+            if self._handoff_done or not anchor or time.monotonic() > self._anchor_deadline:
+                self._focus_seen = True
+            return
+        if self._focus_seen:
+            self.hidden_by_focus_loss_at = time.monotonic()
+            self.hide()
+        elif time.monotonic() > self._anchor_deadline:
+            # No activation arrived (no window manager, or it refused): keep
+            # the flyout open; Esc/second tray click still close it.
+            self._focus_watch.stop()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if not self._toplevel_mode or event.type() != QEvent.Type.ActivationChange:
+            return
+        if self.isActiveWindow():
+            self._was_active = True
+        elif self._was_active and self.isVisible():
+            self.hide()
+
+    def keyPressEvent(self, event) -> None:
+        if self._toplevel_mode and event.key() == Qt.Key_Escape:
+            self.hide()
+            return
+        super().keyPressEvent(event)
 
     def _build(self) -> None:
         outer = QVBoxLayout(self)
@@ -797,16 +988,46 @@ class TrayController(QObject):
         self.menu: QMenu | None = None
         self.popup: BestNextTrayPopup | None = None
         self.auto_action = None
+        self._menu_anchor = None
+        self._menu_account_actions: list = []
+        self._menu_signature: tuple = ()
+        self._profiles: list[dict] = []
+        self._in_use_ids: set[str] = set()
+        adapter = platform_adapter.current()
+        # XWayland (COSMIC): Qt knows neither the SNI icon position nor the
+        # Wayland bar, so placement comes from winbar's click report or the
+        # bottom-right fallback above the bar.
+        self._anchor_mode = adapter.tray_anchor_supported()
+        self._placement: tray_anchor.Placement | None = None
         self._toast_manager = SignalRailManager(
             self._tm.tokens,
             anchor_rect=self._tray_geometry,
             parent=self,
+            work_area=self._rail_work_area if self._anchor_mode else None,
         )
         self._toast_manager.activated.connect(
             lambda pid: self.notification_activated.emit(pid)
         )
+        self._auto_refresh = bool(auto_refresh)
+        self._tray_watch: QTimer | None = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self._build(bool(auto_refresh))
+        else:
+            # A tray host (panel applet / StatusNotifierWatcher) may start after
+            # the Hub. Keep checking so tray-only controls appear once it does;
+            # until then the window stays a normal taskbar/dock window.
+            self._tray_watch = QTimer(self)
+            self._tray_watch.setInterval(5000)
+            self._tray_watch.timeout.connect(self._check_late_tray)
+            self._tray_watch.start()
+
+    def _check_late_tray(self) -> None:
+        if self.tray is not None or not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if self._tray_watch is not None:
+            self._tray_watch.stop()
+        self._build(self._auto_refresh)
+        self.popup_opening.emit()
 
     @property
     def available(self) -> bool:
@@ -829,9 +1050,10 @@ class TrayController(QObject):
 
         self.menu = QMenu(self._parent)
         open_action = self.menu.addAction("Open AI Account Hub")
+        self._menu_anchor = open_action
         open_action.triggered.connect(lambda _checked=False: self.restore_requested.emit())
         best_action = self.menu.addAction("Show Best Next")
-        best_action.triggered.connect(lambda _checked=False: self.show_popup())
+        best_action.triggered.connect(lambda _checked=False: self.show_popup("menu"))
         settings_action = self.menu.addAction("Widget settings...")
         settings_action.triggered.connect(lambda _checked=False: self._request_settings())
         notification_action = self.menu.addAction("Notification settings...")
@@ -850,15 +1072,60 @@ class TrayController(QObject):
         self.menu.addSeparator()
         exit_action = self.menu.addAction("Exit AI Account Hub")
         exit_action.triggered.connect(lambda _checked=False: self.exit_requested.emit())
+        self._update_menu_accounts()
         self.tray.setContextMenu(self.menu)
         self.tray.show()
 
     def set_profiles(self, profiles: list[dict], in_use_ids: set[str]) -> None:
         ready = sum(1 for profile in profiles if data.account_state(profile) == "ready")
+        self._profiles = list(profiles)
+        self._in_use_ids = _in_use_set(in_use_ids)
         if self.tray is not None:
             self.tray.setToolTip(f"AI Account Hub - {ready}/{len(profiles)} ready")
         if self.popup is not None:
             self.popup.set_profiles(profiles, in_use_ids)
+        self._update_menu_accounts()
+
+    def _update_menu_accounts(self) -> None:
+        """Keep "Best next" and one switch action per visible account at the
+        top of the tray menu. Rebuilt only when the rendered text changes."""
+
+        if self.menu is None or self._menu_anchor is None:
+            return
+        header, entries = tray_menu_model(self._profiles, self._in_use_ids, self._widget_settings)
+        signature = (header, tuple(entries))
+        if signature == self._menu_signature:
+            return
+        self._menu_signature = signature
+        for action in self._menu_account_actions:
+            self.menu.removeAction(action)
+            action.deleteLater()
+        self._menu_account_actions = []
+
+        def add(action) -> None:
+            self.menu.insertAction(self._menu_anchor, action)
+            self._menu_account_actions.append(action)
+
+        from PySide6.QtGui import QAction
+
+        title = QAction(_menu_escape(header), self.menu)
+        title.setEnabled(False)
+        add(title)
+        for entry in entries:
+            action = QAction(_menu_escape(entry.text), self.menu)
+            action.setEnabled(entry.enabled)
+            action.setData(entry.pid)
+            action.triggered.connect(
+                lambda _checked=False, pid=entry.pid: self.switch_requested.emit(pid)
+            )
+            add(action)
+        separator = QAction(self.menu)
+        separator.setSeparator(True)
+        add(separator)
+
+    @property
+    def menu_account_actions(self) -> list:
+        return list(self._menu_account_actions)
 
     def set_theme(self, tokens: dict[str, str]) -> None:
         icon = network_icon(tokens["accent"])
@@ -873,6 +1140,7 @@ class TrayController(QObject):
             self.popup.set_refreshing(active)
 
     def set_auto_refresh(self, enabled: bool) -> None:
+        self._auto_refresh = bool(enabled)
         if self.auto_action is not None:
             self.auto_action.setChecked(bool(enabled))
 
@@ -882,25 +1150,42 @@ class TrayController(QObject):
             self.popup.apply_settings(self._widget_settings)
             if self.popup.isVisible():
                 self._position_popup()
+        self._update_menu_accounts()
 
     def tick(self) -> None:
         if self.popup is not None:
             self.popup.tick()
+        self._update_menu_accounts()
 
-    def toggle_popup(self) -> None:
+    def toggle_popup(self, source: str = "tray") -> None:
         if self.popup is None:
             return
         if self.popup.isVisible():
             self.popup.hide()
+        elif (
+            source == "tray"
+            and time.monotonic() - self.popup.hidden_by_focus_loss_at < _REOPEN_GRACE_S
+        ):
+            # The click on the tray icon is what took focus from the flyout;
+            # like Windows, a second click on the icon closes it.
+            self.popup.hidden_by_focus_loss_at = 0.0
         else:
-            self.show_popup()
+            self.show_popup(source)
 
-    def show_popup(self) -> None:
+    def show_popup(self, source: str = "menu") -> None:
         if self.popup is None:
             return
+        if self._anchor_mode:
+            self._placement = self._resolve_placement(
+                tray_anchor.FRESH_ACTIVATION_MS if source == "tray" else _MENU_ACTIVATION_MAX_AGE_MS
+            )
         self.popup_opening.emit()
         self.popup.select_best()
         self.popup.adjustSize()
+        if self._anchor_mode:
+            # Override-redirect windows appear exactly where they are mapped;
+            # place before showing so the flyout never flashes elsewhere.
+            self._position_popup()
         self.popup.show()
         self.popup.raise_()
         self.popup.activateWindow()
@@ -983,6 +1268,8 @@ class TrayController(QObject):
         return True
 
     def close(self) -> None:
+        if self._tray_watch is not None:
+            self._tray_watch.stop()
         self._toast_manager.close_all()
         if self.popup is not None:
             self.popup.close()
@@ -997,7 +1284,7 @@ class TrayController(QObject):
 
     def _activated(self, reason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self.toggle_popup()
+            self.toggle_popup("tray")
         elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.restore_requested.emit()
 
@@ -1008,11 +1295,92 @@ class TrayController(QObject):
         self._position_popup()
         self.popup.raise_()
 
+    # ---- XWayland placement (winbar click report or corner fallback) ----
+    def _output_rects(self) -> list[tuple[int, int, int, int]]:
+        rects = []
+        for screen in QApplication.screens():
+            geometry = screen.geometry()
+            rects.append((geometry.x(), geometry.y(), geometry.width(), geometry.height()))
+        return rects
+
+    def _main_window_center(self) -> tuple[int, int] | None:
+        window = self._parent
+        if window is None or not window.isVisible() or window.isMinimized():
+            return None
+        center = window.frameGeometry().center()
+        return center.x(), center.y()
+
+    def _primary_rect(self) -> tuple[int, int, int, int] | None:
+        primary = QApplication.primaryScreen()
+        if primary is None:
+            return None
+        geometry = primary.geometry()
+        return geometry.x(), geometry.y(), geometry.width(), geometry.height()
+
+    def _resolve_placement(self, max_age_ms: int) -> tray_anchor.Placement | None:
+        key = tray_anchor.own_bus_name()
+        own = tray_anchor.query_last_activation(key) if key else None
+        activation = None
+        if own is not None and own.is_fresh(max_age_ms=max_age_ms):
+            activation = own
+        elif own is None:
+            latest = tray_anchor.query_last_activation("")
+            if latest is not None and latest.is_fresh():
+                activation = latest
+        placement = tray_anchor.resolve_placement(
+            activation,
+            self._output_rects(),
+            window_center=self._main_window_center(),
+            primary=self._primary_rect(),
+        )
+        if placement is not None:
+            _logger.debug("Tray popup placement: %s", placement)
+        return placement
+
+    def _rail_work_area(self) -> tuple[QRect, str] | None:
+        """Signal Rail corner on XWayland: the output of the Hub's last tray
+        activation (or the primary output), minus the bar."""
+
+        placement = self._placement
+        if placement is None:
+            key = tray_anchor.own_bus_name()
+            activation = tray_anchor.query_last_activation(key) if key else None
+            placement = tray_anchor.resolve_placement(
+                activation,
+                self._output_rects(),
+                primary=self._primary_rect(),
+                require_fresh=False,
+            )
+        if placement is None:
+            return None
+        x, y, width, height = placement.work_area
+        corner = {"top": "top-right", "left": "bottom-left"}.get(placement.edge, "bottom-right")
+        return QRect(x, y, width, height), corner
+
     def _position_popup(self) -> None:
         if self.popup is None:
             return
+        if self._anchor_mode:
+            if self._placement is None:
+                self._placement = self._resolve_placement(tray_anchor.FRESH_ACTIVATION_MS)
+            if self._placement is not None:
+                x, y = self._placement.position((self.popup.width(), self.popup.height()))
+                self.popup.move(x, y)
+                return
         tray_rect = self.tray.geometry() if self.tray is not None else None
-        anchor = tray_rect.center() if tray_rect and tray_rect.isValid() else QCursor.pos()
+        adapter = platform_adapter.current()
+        if tray_rect and tray_rect.isValid():
+            anchor = tray_rect.center()
+        elif adapter.popup_follows_cursor():
+            anchor = QCursor.pos()
+        else:
+            # Wayland/StatusNotifierItem: no tray geometry and no global cursor
+            # position. Use the work-area corner and stop there instead of
+            # chasing the cursor.
+            primary = QApplication.primaryScreen()
+            if primary is None:
+                return
+            anchor = _corner_point(primary.geometry(), adapter.popup_fallback_corner())
         screen = QApplication.screenAt(anchor)
         screen = screen or QApplication.primaryScreen()
         if screen is None:

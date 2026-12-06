@@ -20,11 +20,11 @@ from ai_account_hub import data
 from ai_account_hub import core as L
 from ai_account_hub.ui.widgets import make_button
 
-_PLAN_DEFAULTS = {"codex": "Plus", "claude": "Pro", "cursor": "Pro", "antigravity": "Pro"}
+_PLAN_DEFAULTS = {"codex": "Plus", "claude": "Pro", "cursor": "SuperGrok", "antigravity": "Pro"}
 _PROVIDERS = [
     ("Codex", "codex", ""),
     ("Claude Code (paid)", "claude", "code"),
-    ("Cursor", "cursor", ""),
+    ("Grok Build", "cursor", ""),
     ("Antigravity", "antigravity", ""),
 ]
 

@@ -29,6 +29,7 @@ from ai_account_hub.core.benchmark_view import (
     productivity_density_csv,
 )
 from ai_account_hub.core.model_analytics import reconcile_claude_history
+from ai_account_hub.providers.statistics import with_provider_work
 from ai_account_hub.ui.screens.statistics_metrics import (
     COMPARE_BAR_VIEWS,
     COMPARE_LINE_VIEWS,
@@ -309,17 +310,17 @@ class AnalyticsWorker(QThread):
             # Besides keeping screenshots private, this makes the Help demo
             # deterministic and useful on a machine with no configured tools.
             if demo_data.DEMO:
-                snapshot = demo_data.demo_benchmark_analytics(self._profiles)
+                snapshot = with_provider_work(demo_data.demo_benchmark_analytics(self._profiles), self._profiles, demo=True)
             elif (
                 not getattr(sys, "frozen", False)
                 and os.environ.get("AI_HUB_ANALYTICS_IN_PROCESS") != "1"
             ):
                 snapshot = self._build_in_subprocess()
             else:
-                snapshot = build_benchmark_analytics(
+                snapshot = with_provider_work(build_benchmark_analytics(
                     self._profiles,
                     cancelled=self.isInterruptionRequested,
-                )
+                ), self._profiles)
             if not self.isInterruptionRequested():
                 if not demo_data.DEMO:
                     reconcile_claude_history(self._profiles, snapshot)

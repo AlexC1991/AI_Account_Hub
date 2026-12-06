@@ -158,7 +158,7 @@ in the documentation folder:
 
 - [Codex account setup](docs/CODEX_ACCOUNT_SETUP.md)
 - [Claude Code account setup](docs/CLAUDE_ACCOUNT_SETUP.md)
-- [Cursor account setup](docs/CURSOR_ACCOUNT_SETUP.md)
+- [Grok Build account setup](docs/GROK_BUILD_ACCOUNT_SETUP.md)
 - [Antigravity account setup](docs/ANTIGRAVITY_ACCOUNT_SETUP.md)
 
 Paid Claude accounts use two official login surfaces when Desktop switching is
@@ -294,7 +294,8 @@ The complete discovery contract is in
 
 ## Local Data And Privacy
 
-Hub-owned runtime data lives outside the repository, primarily under:
+Hub-owned runtime data lives outside the repository, primarily under
+(Linux uses the XDG locations listed under [Platform Support](#platform-support)):
 
 - `%USERPROFILE%\.codex-account-launcher`
 - `%USERPROFILE%\.codex-accounts`
@@ -310,13 +311,45 @@ command payloads, tool output, raw file paths, email addresses, or account names
 
 ## Platform Support
 
-The 1.1 series is Windows-first. Much of the Qt UI and provider discovery layer
-is portable, but process control, packaged-resource paths, state readers, tray
-placement, and browser-session handling need native adapters and testing before
-macOS or Linux can be called supported.
+The 1.1 series is Windows-first. Operating-system decisions now live in
+`ai_account_hub/platform_adapter.py`, and a Linux port with a standalone build
+exists, but Linux is **not yet called supported**: only part of the acceptance
+matrix has been verified (on a COSMIC Wayland session). macOS has adapter paths
+but no build or testing yet.
 
-See [macOS and Linux porting](docs/PORTING_MACOS_LINUX.md) for the standalone
-packaging, tray, notification, discovery, and acceptance-test plan.
+### Linux preview
+
+What works in the Linux port today:
+
+- Source launch (`./Start-AI-Account-Hub.sh`) and a PyInstaller one-folder
+  build wrapped as an AppImage (`scripts/build-linux.sh`).
+- XDG paths: data in `~/.local/share/ai-account-hub`, logs and the discovery
+  report in `~/.local/state/ai-account-hub`, icon cache in
+  `~/.cache/ai-account-hub`. `AI_HUB_LAUNCHER_ROOT` still overrides all three.
+  An existing `~/.codex-account-launcher` is copied once (never moved; the
+  original stays as a backup) and the copy is logged.
+- CLI and login actions open a terminal emulator with list arguments;
+  Cursor/Antigravity desktops, Online links and Open Folder use native Linux
+  launchers. Native window decorations replace the custom frameless chrome.
+- On Wayland, notifications use the desktop notification service instead of
+  Signal Rail, and Best Next opens as a small focus-dismissed window.
+- Opt-in Community uploads store the signing key in the Secret Service
+  (GNOME Keyring/KWallet) and stay disabled when no unlocked keyring exists.
+
+Not available on Linux: Codex Desktop and Claude Desktop account switching and
+Desktop Login capture (they report that clearly instead), and importing a
+desktop app's cookies into the isolated browser profile. Isolated per-account
+browser profiles need Chrome, Chromium, Edge or Brave; otherwise Online opens
+the system browser. X11 sessions need the `libxcb-cursor0` package.
+
+Build it with:
+
+```sh
+scripts/build-linux.sh            # writes release/linux/*.tar.gz and *.AppImage
+```
+
+See [macOS and Linux porting](docs/PORTING_MACOS_LINUX.md) for the adapter
+contract, the Linux build details and the acceptance-matrix status.
 
 ## Project Documentation
 

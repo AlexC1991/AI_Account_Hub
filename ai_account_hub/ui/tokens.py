@@ -87,15 +87,15 @@ DEFAULT_THEME = "Midnight Slate"
 PROVIDER_COLORS = {
     "codex": "#4d92d6",
     "claude": "#c17c4e",
-    "cursor": "#a065c9",
+    "cursor": "#8f86d9",
     "antigravity": "#a86bd6",
     "api": "#19706b",
 }
-PROVIDER_LETTERS = {"codex": "CX", "claude": "CC", "cursor": "CU", "antigravity": "AG", "api": "AL"}
+PROVIDER_LETTERS = {"codex": "CX", "claude": "CC", "cursor": "GB", "antigravity": "AG", "api": "AL"}
 PROVIDER_LABELS = {
     "codex": "Codex",
     "claude": "Claude Code",
-    "cursor": "Cursor",
+    "cursor": "Grok Build",
     "antigravity": "Antigravity",
     "api": "API",
 }

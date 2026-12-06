@@ -1,0 +1,4 @@
+#!/bin/sh
+# AppImage entry point: start the PyInstaller one-folder bundle.
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "$HERE/usr/lib/ai-account-hub/AI-Account-Hub" "$@"

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>AI Account Hub Electron</title>
+  <link rel="stylesheet" href="hub.css">
+  <script defer src="generated/app.js"></script>
+</head>
+<body>
+  <header class="header">
+    <div class="identity hub-title">
+      <span class="hub-mark" aria-hidden="true"></span>
+      <div><strong>AI Account Hub</strong><small id="edition">Accounts, limits and usage history</small></div>
+    </div>
+    <nav class="segment" aria-label="Workspaces">
+      <button id="nav-accounts" aria-pressed="true">Accounts</button>
+      <button id="nav-statistics" aria-pressed="false">Statistics</button>
+    </nav>
+    <div class="toolbar header-actions">
+      <button id="reload">Reload</button>
+      <button id="refresh-all">Refresh all</button>
+      <button id="auto-refresh" aria-pressed="false">Auto Refresh · Off</button>
+      <button id="customize">Customize</button>
+    </div>
+  </header>
+  <main>
+    <section id="accounts-page" class="accounts" aria-label="Accounts">
+      <aside class="profiles" aria-label="Account profiles">
+        <div class="between"><h1>Profiles</h1><small id="profile-count"></small></div>
+        <label class="sr-only" for="search">Search profiles</label>
+        <input id="search" type="search" placeholder="Search profiles">
+        <div class="toolbar">
+          <label class="sr-only" for="sort">Sort profiles</label>
+          <select id="sort"><option value="manual">Manual</option><option value="name">Name</option><option value="provider">Provider</option><option value="state">State</option><option value="session">Session left</option><option value="weekly">Weekly left</option><option value="refresh">Last refresh</option></select>
+          <button id="sort-direction" title="Change sort direction" aria-label="Sort descending">↓</button>
+        </div>
+        <label class="toolbar profile-view">View <select id="account-view"><option>Balanced</option><option>Compact</option><option>Plan Chips</option><option>Usage First</option><option>Identity</option></select></label>
+        <div class="toolbar profile-tools">
+          <button id="add-account" class="primary">+ Link</button>
+          <button id="edit-account">Edit</button>
+          <button id="rename-account">Rename</button>
+          <button id="remove-account" class="danger">Delete</button>
+        </div>
+        <div id="profiles-summary"></div>
+        <div id="profiles-list"></div>
+      </aside>
+      <div class="calendar-workspace">
+        <div id="account-metrics"></div>
+        <section class="card calendar" aria-labelledby="calendar-title">
+          <div class="between calendar-header">
+            <button id="prev-date" aria-label="Previous period">‹</button>
+            <h2 id="calendar-title"></h2>
+            <div class="toolbar">
+              <button id="next-date" aria-label="Next period">›</button>
+              <button id="today-date">Today</button>
+              <div class="segment"><button id="month-date" aria-pressed="true">Month</button><button id="week-date" aria-pressed="false">Week</button></div>
+            </div>
+          </div>
+          <div class="calendar-labels" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+          <div id="calendar-days"></div>
+        </section>
+      </div>
+      <aside class="details" aria-label="Selected account details">
+        <div id="account-detail"></div>
+        <section class="activity-panel" aria-labelledby="activity-title">
+          <div class="between detail-label"><h2 id="activity-title">Activity log</h2><button id="refresh-detail" class="text-button">Refresh</button></div>
+          <div id="activity-log" class="card log" tabindex="0" aria-labelledby="activity-title" aria-live="polite" aria-relevant="additions"></div>
+        </section>
+      </aside>
+    </section>
+    <section id="statistics-page" aria-label="Statistics" hidden>
+      <div class="stats-filters">
+        <div class="toolbar">
+          <label for="scope">Accounts</label><select id="scope"><option value="all">All linked accounts</option></select>
+          <label for="range">Range</label><select id="range"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">365 days</option></select>
+          <label for="aggregation">Aggregation</label><select id="aggregation" title="Combined shows the whole selected account pool. Average divides each provider by the number of its accounts with usage in this range."><option value="combined" selected>Combined totals</option><option value="per_provider_account">Average per provider account</option></select>
+        </div>
+        <div class="toolbar">
+          <small id="stats-status"></small>
+          <button id="refresh-stats">Refresh analytics</button>
+        </div>
+      </div>
+      <div class="statistics">
+        <nav class="rail" aria-label="Statistics sections">
+          <button data-page="overview" aria-pressed="true">Overview</button>
+          <button data-page="behaviour" aria-pressed="false">Behaviour</button>
+          <button data-page="agents" aria-pressed="false">Agents</button>
+          <button data-page="limits" aria-pressed="false">Limits</button>
+          <button data-page="models" aria-pressed="false">Models</button>
+          <button data-page="sessions" aria-pressed="false">Sessions</button>
+          <button data-page="productivity" aria-pressed="false">Tasks</button>
+          <button data-page="context" aria-pressed="false">Cache &amp; Context</button>
+          <button data-page="compare" aria-pressed="false">Compare</button>
+          <button data-page="community" aria-pressed="false">Community</button>
+        </nav>
+        <div class="statistics-content">
+          <div class="page-heading"><h1 id="stats-title">Overview</h1><small id="stats-description"></small></div>
+          <div id="stats-body"></div>
+          <div class="toolbar export-bar">
+            <button id="export-csv">Export CSV</button><button id="export-png">Export PNG</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <dialog id="profile-dialog" aria-labelledby="profile-title">
+    <form id="profile-form">
+      <div class="between"><h2 id="profile-title">Link account</h2><button type="button" data-close="profile-dialog" aria-label="Close">×</button></div>
+      <section id="profile-providers" aria-label="Choose provider"></section>
+      <input type="hidden" name="provider">
+      <section id="profile-fields">
+        <fieldset id="profile-connection">
+          <legend>Connection</legend>
+          <label><input type="radio" name="connection" value="new" checked> Sign in</label>
+          <label id="profile-existing-option"><input type="radio" name="connection" value="existing"> Link an existing profile</label>
+        </fieldset>
+        <label>Account name <input name="name" maxlength="90"></label>
+        <label id="claude-profile-type" hidden>Claude profile <select name="claudeProfileType"><option value="code">Code + Desktop</option><option value="desktop">Desktop only</option></select></label>
+        <label id="grok-sign-in" hidden>Sign in with <select name="grokClient"><option value="desktop">Grok Build Desktop</option><option value="cli">Grok Build CLI</option></select></label>
+        <section id="profile-existing" hidden>
+          <label id="profile-detected">Saved profile <select name="savedHome"></select></label>
+          <p id="profile-discovery" class="caption" aria-live="polite"></p>
+          <label id="profile-folder">Profile folder <span class="toolbar"><input name="codexHome" placeholder="Select a folder"><button type="button" data-browse="codexHome">Browse</button></span></label>
+        </section>
+        <details id="profile-advanced">
+          <summary>Advanced settings</summary>
+          <label>Workspace <span class="toolbar"><input name="workspace" placeholder="Provider default"><button type="button" data-browse="workspace">Browse</button></span></label>
+          <label class="check"><input type="checkbox" name="hidden"> Hide from dashboards and Statistics</label>
+        </details>
+      </section>
+      <p class="hint" id="profile-hint"></p>
+      <p class="notice" id="profile-error" role="alert" hidden></p>
+      <div class="toolbar dialog-footer"><button type="button" data-close="profile-dialog">Cancel</button><button type="button" id="profile-later">Save for later</button><button class="primary" type="submit" id="profile-submit">Link and sign in</button></div>
+    </form>
+  </dialog>
+  <dialog id="detail-dialog"><div class="between"><h2 id="dialog-title"></h2><button data-close="detail-dialog" aria-label="Close">×</button></div><div id="dialog-body"></div></dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="between"><h2 id="settings-title">Customize AI Account Hub</h2><button data-close="settings-dialog" aria-label="Close">×</button></div>
+    <div class="customize-fields">
+      <label>Palette <select id="pref-palette"></select></label>
+      <label>Appearance <select id="pref-theme"><option value="hub">Follow Python app</option><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label>
+      <label>Account cards <select id="pref-cards"></select></label>
+      <label>Default calendar <select id="pref-calendar"><option value="month">Month</option><option value="week">Week</option></select></label>
+    </div>
+    <p class="caption pref-preview">Changes apply immediately.</p>
+    <label class="check" id="pref-startup-row"><input type="checkbox" id="pref-startup"> Start with Windows (opens in the system tray)</label>
+    <label class="check"><input type="checkbox" id="pref-close-tray"> Keep running in the system tray when closed</label>
+    <label class="check"><input type="checkbox" id="pref-tray"> Minimize to system tray</label>
+    <label class="check"><input type="checkbox" id="pref-refresh"> Auto refresh linked accounts</label>
+    <label class="check"><input type="checkbox" id="pref-hidden"> Show hidden profiles in Accounts</label>
+    <div class="toolbar sharing-settings"><button type="button" id="customize-tray">Best Next widget settings</button></div>
+    <details class="sharing-settings" id="notification-settings">
+      <summary>Notifications</summary>
+      <label class="check"><input type="checkbox" id="pref-notifications"> Enable desktop notifications</label>
+      <label>Warn when the active account has <select id="pref-threshold"><option value="5">5% left</option><option value="10">10% left</option><option value="15">15% left</option><option value="20">20% left</option><option value="25">25% left</option></select></label>
+      <label class="check"><input type="checkbox" id="pref-limit-reached"> The active account reaches a limit</label>
+      <label class="check"><input type="checkbox" id="pref-account-ready"> An account becomes ready</label>
+    </details>
+    <section class="sharing-settings" aria-labelledby="sharing-heading">
+      <h3 id="sharing-heading">Community contribution</h3>
+      <p id="pref-sharing-status" class="caption"></p>
+      <div class="toolbar">
+        <button type="button" data-sharing="preview">Preview submission</button>
+        <button type="button" data-sharing="disable">Turn off daily sharing</button>
+        <button type="button" data-sharing="withdraw">Withdraw contributions</button>
+      </div>
+    </section>
+    <div class="toolbar dialog-footer"><button class="primary" data-close="settings-dialog">Done</button></div>
+  </dialog>
+  <dialog id="tray-settings-dialog" aria-labelledby="tray-settings-title">
+    <form id="tray-settings-form">
+      <h2 id="tray-settings-title">Best Next widget</h2>
+      <p class="caption tray-settings-intro">Choose the size and account details shown when the tray widget opens.</p>
+      <div class="customize-fields">
+        <label>Popup width <select name="trayWidgetWidth"><option value="300">Compact (300 px)</option><option value="320">Balanced (320 px)</option><option value="360">Comfortable (360 px)</option></select></label>
+        <label>Next options <select name="trayNextAccounts"><option value="0">Hidden</option><option value="1">1 account</option><option value="2">2 accounts</option><option value="3">3 accounts</option></select></label>
+      </div>
+      <div id="tray-toggles"></div>
+      <h3 class="tray-visibility-title">Visible in Best Next</h3>
+      <p class="caption">Hide a provider or individual account from this widget only.</p>
+      <div id="tray-visibility" aria-label="Visible in Best Next"></div>
+      <p id="tray-save-error" class="notice" role="alert" hidden></p>
+      <div class="toolbar dialog-footer">
+        <button type="button" id="tray-defaults">Reset defaults</button>
+        <button type="button" data-close="tray-settings-dialog">Cancel</button>
+        <button class="primary" type="submit" id="tray-save">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <footer id="notice" role="status">Loading accounts…</footer>
+</body>
+</html>
+

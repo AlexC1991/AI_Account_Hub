@@ -8,7 +8,7 @@ from __future__ import annotations
 PROVIDER_COLORS = {
     "codex": "#4d92d6",
     "claude": "#c17c4e",
-    "cursor": "#a065c9",
+    "cursor": "#8f86d9",
     "antigravity": "#a86bd6",
     "api": "#19706b",
 }
@@ -16,7 +16,7 @@ PROVIDER_COLORS = {
 PROVIDER_INITIALS = {
     "codex": "CX",
     "claude": "CC",
-    "cursor": "CU",
+    "cursor": "GB",
     "antigravity": "AG",
     "api": "ALL",
 }
@@ -26,7 +26,7 @@ PROJECT_DOT_COLORS = ["#e8698f", "#4fb37a", "#9d5fd6", "#4a9fd6", "#dcb04a", "#d
 PROVIDER_CHOICES = [
     ("Codex", "codex"),
     ("Claude Code", "claude"),
-    ("Cursor", "cursor"),
+    ("Grok Build", "cursor"),
     ("Antigravity", "antigravity"),
 ]
 
@@ -54,11 +54,12 @@ ONLINE_LINKS = {
         {"key": "code-docs", "label": "Code Costs", "url": "https://code.claude.com/docs/en/costs"},
     ],
     "cursor": [
-        {"key": "dashboard", "label": "Dashboard", "url": "https://cursor.com/dashboard"},
-        {"key": "usage", "label": "Usage Limits", "url": "https://cursor.com/help/models-and-usage/usage-limits"},
-        {"key": "pricing", "label": "Models/Pricing", "url": "https://cursor.com/docs/models-and-pricing"},
-        {"key": "spend", "label": "Spend Limits", "url": "https://cursor.com/help/account-and-billing/spend-limits"},
-        {"key": "docs", "label": "Cursor Docs", "url": "https://cursor.com/docs"},
+        # Grok Build profiles keep the historical "cursor" key.
+        {"key": "dashboard", "label": "Grok Build dashboard", "url": "https://grok.com/dashboard"},
+        {"key": "usage", "label": "Grok Build usage", "url": "https://grok.com/dashboard/usage"},
+        {"key": "billing", "label": "Grok Billing", "url": "https://grok.com/dashboard/billing"},
+        {"key": "bot", "label": "Grok Bot usage and resets", "url": "https://docs.grok.com/grok-bot/settings-and-notifications#use-a-usage-limit-reset"},
+        {"key": "docs", "label": "Grok Build docs", "url": "https://docs.grok.com/build/overview"},
     ],
     "antigravity": [
         {"key": "home", "label": "Antigravity", "url": "https://antigravity.google/"},

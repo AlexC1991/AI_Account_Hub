@@ -22,6 +22,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Iterable
 
+try:
+    from ai_account_hub import platform_adapter as _platform
+except ImportError:  # executed by path from the source launcher
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from ai_account_hub import platform_adapter as _platform
+
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 REPORT_SCHEMA_VERSION = 1
@@ -37,12 +43,7 @@ def utc_now() -> str:
 def platform_key(value: str | None = None) -> str:
     """Normalize Python and human platform names into three adapter keys."""
 
-    raw = (value or sys.platform or platform.system()).lower()
-    if raw.startswith(("win", "cygwin", "msys")):
-        return "windows"
-    if raw.startswith(("darwin", "mac")):
-        return "macos"
-    return "linux"
+    return _platform.platform_key(value or sys.platform or platform.system())
 
 
 def expanded_path(value: object, home: Path) -> Path:
@@ -137,6 +138,7 @@ def windows_appx_locations(env: dict[str, str]) -> dict[str, Path]:
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=8,
             creationflags=CREATE_NO_WINDOW,
@@ -300,6 +302,20 @@ def common_cli_dirs(home: Path, env: dict[str, str], system: str) -> list[Path]:
         home / "bin",
         home / ".npm-global" / "bin",
     ]
+    if system != "windows":
+        # Per-user Node/Bun managers used by `npm i -g` installs of the Codex,
+        # Claude Code and Cursor Agent CLIs. A desktop-launched Hub does not
+        # inherit the interactive shell PATH that normally exposes these.
+        directories.extend(
+            [
+                home / ".claude" / "local",
+                home / ".cursor" / "bin",
+                home / ".bun" / "bin",
+                home / ".volta" / "bin",
+                home / ".npm" / "bin",
+            ]
+        )
+        directories.extend(nvm_bin_dirs(home, env))
     if system == "windows":
         appdata = Path(env.get("APPDATA", home / "AppData" / "Roaming"))
         local = Path(env.get("LOCALAPPDATA", home / "AppData" / "Local"))
@@ -312,8 +328,33 @@ def common_cli_dirs(home: Path, env: dict[str, str], system: str) -> list[Path]:
     elif system == "macos":
         directories.extend([Path("/opt/homebrew/bin"), Path("/usr/local/bin")])
     else:
-        directories.extend([Path("/usr/local/bin"), Path("/usr/bin")])
+        directories.extend(
+            [
+                Path("/usr/local/bin"),
+                Path("/usr/bin"),
+                Path("/home/linuxbrew/.linuxbrew/bin"),
+                home / ".linuxbrew" / "bin",
+            ]
+        )
     return directories
+
+
+def nvm_bin_dirs(home: Path, env: dict[str, str]) -> list[Path]:
+    """Return nvm-managed Node ``bin`` directories, newest version first."""
+
+    root = Path(str(env.get("NVM_DIR") or home / ".nvm")).expanduser() / "versions" / "node"
+    if not root.is_dir():
+        return []
+
+    def version_key(path: Path) -> tuple:
+        parts = path.name.lstrip("v").split(".")
+        return tuple(int(part) if part.isdigit() else 0 for part in parts)
+
+    try:
+        versions = sorted((item for item in root.iterdir() if item.is_dir()), key=version_key, reverse=True)
+    except OSError:
+        return []
+    return [version / "bin" for version in versions]
 
 
 def named_candidates(directories: Iterable[Path], names: Iterable[str], source: str = "known-path") -> list[tuple[Path, str]]:
@@ -411,22 +452,42 @@ def posix_provider_candidates(system: str, home: Path, env: dict[str, str]) -> d
             }
         )
     else:
+        # There is no official Codex Desktop for Linux; never guess one.
         result.update(
             {
                 "codex_desktop": [],
                 "claude_desktop": named_candidates(
                     (Path("/opt/Claude"), Path("/usr/lib/claude"), home / ".local" / "opt" / "Claude"),
                     ("claude", "Claude"),
-                ),
+                )
+                + named_candidates((Path("/usr/bin"), home / ".local" / "bin"), ("claude-desktop",)),
                 "cursor_desktop": named_candidates(
-                    (Path("/opt/Cursor"), Path("/usr/bin"), home / ".local" / "bin"),
-                    ("cursor", "Cursor"),
+                    (
+                        Path("/opt/Cursor"),
+                        Path("/opt/cursor"),
+                        Path("/usr/share/cursor"),
+                        Path("/usr/bin"),
+                        home / ".local" / "bin",
+                        home / "Applications",
+                    ),
+                    ("cursor", "Cursor", "Cursor.AppImage"),
                 ),
                 "antigravity_desktop": named_candidates(
-                    (Path("/opt/Antigravity"), Path("/usr/bin"), home / ".local" / "bin"),
+                    (
+                        Path("/opt/Antigravity"),
+                        Path("/usr/share/antigravity"),
+                        Path("/usr/bin"),
+                        home / ".local" / "bin",
+                    ),
                     ("antigravity", "Antigravity"),
                 ),
             }
+        )
+        # The Cursor shell launcher lives beside the desktop bundle on Linux.
+        result["cursor_cli"] = result["cursor_cli"] + named_candidates(
+            (Path("/usr/share/cursor/bin"), Path("/opt/cursor/bin"), Path("/opt/Cursor/bin")),
+            ("cursor",),
+            "Cursor desktop bundle",
         )
     return result
 
@@ -457,6 +518,7 @@ def probe_command(path_value: str | Path, timeout: float = 4) -> tuple[bool, str
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=timeout,
             creationflags=CREATE_NO_WINDOW,
@@ -702,8 +764,8 @@ def default_report_path(env: dict[str, str] | None = None) -> Path:
     explicit = environment.get("AI_HUB_DISCOVERY_REPORT", "").strip()
     if explicit:
         return Path(explicit).expanduser()
-    root = Path(environment.get("AI_HUB_LAUNCHER_ROOT", str(Path.home() / ".codex-account-launcher"))).expanduser()
-    return root / "provider-discovery.json"
+    # Windows/AI_HUB_LAUNCHER_ROOT: the single runtime root. Linux: XDG state.
+    return _platform.runtime_paths(environment).state / "provider-discovery.json"
 
 
 def summarize_report(report: dict) -> list[str]:

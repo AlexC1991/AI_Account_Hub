@@ -1,3 +1,9 @@
 PySide6>=6.8,<7
 cryptography>=44,<47
 tomli>=2.0.1; python_version < "3.11"
+# Linux Secret Service (GNOME Keyring/KWallet) storage for the opt-in
+# Community signing key. Pure Python (jeepney); not needed on Windows.
+secretstorage>=3.3,<4; sys_platform == "linux"
+# Grok Build allowance: read the Grok CLI's /usage view through a private terminal.
+pywinpty>=3.1,<4; sys_platform == "win32"
+pyte>=0.8.2,<0.9

@@ -13,6 +13,7 @@ import datetime as _dt
 from pathlib import Path
 
 from ai_account_hub import core as L
+from ai_account_hub import platform_adapter
 
 _logger = logging.getLogger(__name__)
 
@@ -518,6 +519,10 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
     ) -> tuple[bool, str]:
         if L.provider_key(profile) != "claude":
             return self.action_desktop(profile)
+        if not platform_adapter.desktop_switch_supported("claude"):
+            # Stop/copy-state/relaunch is only verified for the Windows app's
+            # state paths and process identity; never touch ~/.config/Claude.
+            return False, platform_adapter.current().desktop_switch_unavailable_message("claude")
         if not self.claude_desktop_path:
             return False, "Claude Desktop was not found."
 
@@ -607,6 +612,8 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
     ) -> tuple[bool, str]:
         if L.provider_key(profile) != "claude":
             return False, "Desktop Login is Claude-only."
+        if not platform_adapter.desktop_switch_supported("claude"):
+            return False, platform_adapter.current().desktop_switch_unavailable_message("claude")
         if not self.claude_desktop_path:
             return False, "Claude Desktop was not found."
         name = str(profile.get("name") or "Claude")
@@ -744,6 +751,8 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
     ) -> tuple[bool, str]:
         if L.provider_key(profile) != "claude":
             return False, "Desktop capture is Claude-only."
+        if not platform_adapter.desktop_switch_supported("claude"):
+            return False, platform_adapter.current().desktop_switch_unavailable_message("claude")
         name = str(profile.get("name") or "Claude")
         state_dir = self._claude_desktop_state_root(profile)
         lines = [self._stop_claude_desktop()] if stop_desktop else []
@@ -819,7 +828,8 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
                 L.ensure_profile_home(profile)
                 home = Path(str(profile.get("codexHome")))
             Path(home).mkdir(parents=True, exist_ok=True)
-            os.startfile(str(home))  # type: ignore[attr-defined]
+            if not platform_adapter.current().open_path(Path(home)):
+                return False, f"Could not open {home}."
             return True, f"Opened {home}."
         except Exception as error:
             return False, str(error)
@@ -882,18 +892,35 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
         label = str(link.get("label") or "Online").strip()
         if not L.is_safe_online_url(url):
             return False, f"{label} is not a safe http/https URL."
+        adapter = platform_adapter.current()
         try:
-            command = L.browser_command_for_url(profile, url)
-            if command:
-                subprocess.Popen(command, shell=True)
-                return True, f"Opened {label} for {profile.get('name','Account')}."
+            if adapter.is_windows:
+                command = L.browser_command_for_url(profile, url)
+                if command:
+                    subprocess.Popen(command, shell=True)
+                    return True, f"Opened {label} for {profile.get('name','Account')}."
+            else:
+                argv = L.browser_argv_for_url(profile, url)
+                if argv:
+                    result = adapter.spawn_detached(argv)
+                    if not result.get("ok"):
+                        return False, f"Could not open {label}: {result.get('error')}"
+                    return True, f"Opened {label} for {profile.get('name','Account')}."
+                if str(profile.get("browserCommand") or "").strip():
+                    return False, f"The custom browser command for {label} could not be parsed."
             if not L.uses_isolated_browser_profile(profile):
-                webbrowser.open(url, new=2)
+                if adapter.is_windows:
+                    webbrowser.open(url, new=2)
+                elif not adapter.open_url(url):
+                    return False, f"Could not open {label} in the system browser."
                 return True, f"Opened {label} in the system browser."
             browser_path = L.locate_account_browser_path()
             if not browser_path:
-                webbrowser.open(url, new=2)
-                return True, f"Opened {label} in the system browser (install Chrome/Edge for a per-account profile)."
+                if adapter.is_windows:
+                    webbrowser.open(url, new=2)
+                elif not adapter.open_url(url):
+                    return False, f"Could not open {label} in the system browser."
+                return True, f"Opened {label} in the system browser (install Chrome/Edge/Chromium for a per-account profile)."
             # Dedicated blank-canvas profile per account. Seed it from the desktop
             # app's saved login when possible so the page opens already signed in;
             # otherwise the note tells the user a one-time sign-in is needed (it
@@ -906,7 +933,12 @@ Write-Output "Stopped $($matches.Count) Claude Desktop process(es). Graceful: $c
             signed_in = L.browser_profile_has_session_cookie(profile)
             pdir = L.browser_profile_dir_for_profile(profile)
             pdir.mkdir(parents=True, exist_ok=True)
-            subprocess.Popen(L.browser_profile_launch_args(profile, url, browser_path), cwd=str(pdir))
+            if adapter.is_windows:
+                subprocess.Popen(L.browser_profile_launch_args(profile, url, browser_path), cwd=str(pdir))
+            else:
+                result = adapter.spawn_detached(L.browser_profile_launch_args(profile, url, browser_path), cwd=pdir)
+                if not result.get("ok"):
+                    return False, f"Could not open {label}: {result.get('error')}"
             if seed_note:
                 status = seed_note
             elif signed_in:

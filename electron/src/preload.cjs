@@ -1,0 +1,17 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('hub', {
+  provider: (request) => ipcRenderer.invoke('provider', request),
+  external: (key) => ipcRenderer.invoke('external', key),
+  confirm: (request) => ipcRenderer.invoke('confirm', request),
+  folder: () => ipcRenderer.invoke('folder'),
+  notify: (request) => ipcRenderer.invoke('notify', request),
+  preferences: (request = null) => ipcRenderer.invoke('preferences', request),
+  revealWindow: () => ipcRenderer.invoke('reveal-window'),
+  trayActionComplete: () => ipcRenderer.invoke('tray-action-complete'),
+  export: (request) => ipcRenderer.invoke('export', request),
+  onActivity: (callback) => ipcRenderer.on('provider-activity', (_event, message) => callback(message)),
+  onSessionProgress: (callback) => ipcRenderer.on('session-progress', (_event, message) => callback(message)),
+  onMenu: (callback) => ipcRenderer.on('menu-command', (_event, name) => callback(name))
+});
+

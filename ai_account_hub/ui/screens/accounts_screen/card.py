@@ -102,7 +102,7 @@ class AccountCard(QFrame):
             bl.addWidget(bar)
         outer.addWidget(self.bars)
 
-        # Shown for providers whose CLI doesn't expose quota (Cursor / Antigravity)
+        # Shown for providers without a quota reading yet (Grok Build before Refresh, Antigravity)
         # instead of blank usage bars — an honest note, not fabricated numbers.
         self.usage_note = _label("", "faint")
         self.usage_note.setWordWrap(True)

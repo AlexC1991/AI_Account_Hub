@@ -34,7 +34,7 @@ _SPEC = [
     ("Beta KCP Account", "codex", "Plus", "beta.kcp@example.com", 79, 21, "ready", 4.4, 6.5),
     ("Gamma Gmail Account", "codex", "Plus", "gamma.gmail@example.com", 100, 100, "not_ready", 1.0, 0.0),
     ("Delta Gravity Account", "antigravity", "Pro", "delta.gravity@example.com", 46, 52, "ready", 2.0, 3.2),
-    ("Epsilon Cursor", "cursor", "Pro", "epsilon.cursor@example.com", 27, 61, "ready", 5.0, 4.0),
+    ("Epsilon Grok", "cursor", "SuperGrok", "epsilon.grok@example.com", 27, 61, "ready", 5.0, 4.0),
     ("Zeta Codex Account", "codex", "Plus", "zeta.codex@example.com", 45, 55, "ready", 6.9, 2.1),
 ]
 
