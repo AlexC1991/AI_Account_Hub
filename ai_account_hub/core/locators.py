@@ -6,7 +6,9 @@ pulled in here via ``from hub_core import *``)."""
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import os
 import shutil
 import subprocess
@@ -23,38 +25,53 @@ def locate_codex_cli() -> str:
     if env_path and Path(env_path).exists():
         return str(Path(env_path).resolve())
 
-    # The startup discovery pass stages Store builds outside protected
-    # WindowsApps. Check that machine-local copy before legacy install folders.
-    staged = (
-        Path(os.environ.get("AI_HUB_LAUNCHER_ROOT", str(Path.home() / ".codex-account-launcher")))
-        / "provider-tools" / "codex" / "codex.exe"
-    ).expanduser()
-    if staged.is_file():
-        return str(staged.resolve())
+    if hub_core.PLATFORM.is_windows:
+        # The startup discovery pass stages Store builds outside protected
+        # WindowsApps. Check that machine-local copy before legacy install folders.
+        staged = (
+            Path(os.environ.get("AI_HUB_LAUNCHER_ROOT", str(Path.home() / ".codex-account-launcher")))
+            / "provider-tools" / "codex" / "codex.exe"
+        ).expanduser()
+        if staged.is_file():
+            return str(staged.resolve())
 
-    local_bin = Path(os.environ.get("LOCALAPPDATA", "")) / "OpenAI" / "Codex" / "bin"
-    if local_bin.exists():
-        candidates = list(local_bin.rglob("codex.exe"))
-        if candidates:
-            return str(max(candidates, key=lambda path: path.stat().st_mtime))
+        local_bin = Path(os.environ.get("LOCALAPPDATA", "")) / "OpenAI" / "Codex" / "bin"
+        if local_bin.exists():
+            candidates = list(local_bin.rglob("codex.exe"))
+            if candidates:
+                return str(max(candidates, key=lambda path: path.stat().st_mtime))
 
     command = shutil.which("codex.exe") or shutil.which("codex")
     if command:
         return command
-    raise RuntimeError("Could not find codex.exe. Start Codex once, then retry.")
+    for directory in (Path.home() / ".local" / "bin", Path.home() / ".npm-global" / "bin"):
+        candidate = directory / "codex"
+        if not hub_core.PLATFORM.is_windows and candidate.is_file():
+            return str(candidate)
+    if hub_core.PLATFORM.is_windows:
+        raise RuntimeError("Could not find codex.exe. Start Codex once, then retry.")
+    raise RuntimeError("Could not find the Codex CLI. Install it (for example with npm), then retry.")
 
 
 def locate_node() -> str:
     command = shutil.which("node.exe") or shutil.which("node")
     if command:
         return command
-    raise RuntimeError("Could not find node.exe. Install Node.js or start from a shell where node is on PATH.")
+    if hub_core.PLATFORM.is_windows:
+        raise RuntimeError("Could not find node.exe. Install Node.js or start from a shell where node is on PATH.")
+    raise RuntimeError("Could not find Node.js. Install Node.js or start from a shell where node is on PATH.")
 
 
 def locate_account_browser_path() -> str:
     env_path = os.environ.get("AI_HUB_BROWSER_PATH") or os.environ.get("BROWSER_PATH")
     if env_path and Path(env_path).exists():
         return str(Path(env_path).resolve())
+
+    if not hub_core.PLATFORM.is_windows:
+        # Chrome-family browsers only: isolated profiles rely on
+        # --user-data-dir. Firefox users get the system-browser fallback.
+        native = hub_core.PLATFORM.browser_candidates()
+        return str(native[0]) if native else ""
 
     candidates = [
         LOCALAPPDATA_ROOT / "Google" / "Chrome" / "Application" / "chrome.exe",
@@ -76,12 +93,15 @@ def locate_account_browser_path() -> str:
 
 
 def get_appx_install_location(package_name: str) -> str:
+    if not hub_core.PLATFORM.is_windows:
+        return ""
     try:
         process = subprocess.run(
             ["powershell.exe", "-NoProfile", "-Command", f"(Get-AppxPackage {package_name}).InstallLocation"],
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=5,
             creationflags=CREATE_NO_WINDOW,
@@ -184,7 +204,7 @@ def claude_mark_candidates(package: Path) -> list[Path]:
 
 def locate_codex_icon_path() -> str:
     cached = cached_provider_icon_path("codex", "codex-icon.png")
-    if cached:
+    if cached or not hub_core.PLATFORM.is_windows:
         return cached
     root = Path("C:/Program Files/WindowsApps")
     package_locations: list[Path] = []
@@ -197,6 +217,7 @@ def locate_codex_icon_path() -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=5,
             creationflags=CREATE_NO_WINDOW,
@@ -236,6 +257,8 @@ def locate_codex_icon_path() -> str:
 
 
 def locate_claude_code_path() -> str:
+    if not hub_core.PLATFORM.is_windows:
+        return shutil.which("claude") or ""
     root = hub_core.CLAUDE_ROAMING_HOME / "claude-code"
     if not root.exists():
         return ""
@@ -252,6 +275,8 @@ def locate_claude_icon_path() -> str:
     cached = ICON_CACHE_ROOT / "claude-mark.png"
     if cached.is_file():
         return str(cached)
+    if not hub_core.PLATFORM.is_windows:
+        return ""
     install = get_appx_install_location("Claude")
     package_locations: list[Path] = []
     if install:
@@ -291,7 +316,7 @@ def cache_asset_from_candidate(candidate: Path, asset_name: str) -> str:
 
 
 def extract_associated_icon_png(exe_path: Path, asset_name: str) -> str:
-    if not exe_path.exists():
+    if not hub_core.PLATFORM.is_windows or not exe_path.exists():
         return ""
     local_icon = icon_cache_path(asset_name)
     if local_icon.exists():
@@ -310,6 +335,7 @@ def extract_associated_icon_png(exe_path: Path, asset_name: str) -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=8,
             creationflags=CREATE_NO_WINDOW,
@@ -324,6 +350,9 @@ def locate_cursor_desktop_path() -> str:
     env_path = os.environ.get("CURSOR_PATH")
     if env_path and Path(env_path).exists():
         return str(Path(env_path).resolve())
+    if not hub_core.PLATFORM.is_windows:
+        command = shutil.which("cursor")
+        return command or ""
     candidates = [
         PROGRAMFILES_ROOT / "cursor" / "Cursor.exe",
         LOCALAPPDATA_ROOT / "Programs" / "Cursor" / "Cursor.exe",
@@ -392,6 +421,8 @@ def locate_antigravity_desktop_path() -> str:
     env_path = os.environ.get("ANTIGRAVITY_PATH")
     if env_path and Path(env_path).exists():
         return str(Path(env_path).resolve())
+    if not hub_core.PLATFORM.is_windows:
+        return shutil.which("antigravity") or ""
     candidates = [
         ANTIGRAVITY_PROGRAM_DIR / "Antigravity.exe",
         LOCALAPPDATA_ROOT / "Programs" / "Antigravity" / "Antigravity.exe",
@@ -462,6 +493,7 @@ def antigravity_cli_diagnostics(path: str, timeout: float = 4) -> dict:
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=timeout,
             creationflags=CREATE_NO_WINDOW,
@@ -512,6 +544,66 @@ def antigravity_cli_label(probe: dict | None) -> str:
     if not isinstance(probe, dict):
         return "CLI not found"
     return str(probe.get("label") or "CLI not found")
+
+
+def antigravity_cli_usage(path: str, timeout: int = 30) -> dict:
+    """Weekly allowance from ``agy usage --json``. It reads quota only and sends no prompt.
+
+    agy 1.5 prints {"status": "SUCCESS", "command": {"data": {"groups": [{"name", "buckets":
+    [{"id", "name", "window", "remaining_fraction", "reset_time"}]}]}}}.
+    """
+    if not path:
+        return {"ok": False, "error": "The Antigravity CLI (agy) was not found."}
+    try:
+        process = run_capture(path, ["usage", "--json"], DEFAULT_WORKSPACE, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"agy usage did not answer within {timeout} seconds."}
+    except OSError as error:
+        return {"ok": False, "error": f"agy usage could not start: {error}"}
+    text = (process.stdout or "").strip()
+    try:
+        payload = json.loads(text[text.index("{"):]) if "{" in text else {}
+    except ValueError:
+        payload = {}
+    data = payload.get("command", {}).get("data", {}) if isinstance(payload.get("command"), dict) else {}
+    groups = []
+    for group in data.get("groups") or []:
+        buckets = []
+        for bucket in group.get("buckets") or [] if isinstance(group, dict) else []:
+            try:
+                remaining = max(0.0, min(1.0, float(bucket.get("remaining_fraction"))))
+            except (TypeError, ValueError):
+                continue
+            buckets.append({"id": str(bucket.get("id") or ""), "name": str(bucket.get("name") or ""),
+                            "window": str(bucket.get("window") or "").lower(),
+                            "usedPercent": round((1 - remaining) * 100, 1),
+                            "resetUtc": str(bucket.get("reset_time") or "")})
+        if buckets:
+            groups.append({"name": str(group.get("name") or ""), "description": str(group.get("description") or ""),
+                           "buckets": buckets})
+    if process.returncode == 0 and payload.get("status") == "SUCCESS" and groups:
+        return {"ok": True, "groups": groups}
+    detail = redact_auth_output((process.stderr or "").strip() or text or "agy usage returned no allowance.")
+    if "not logged" in detail.lower() or "log in" in detail.lower() or "sign in" in detail.lower():
+        detail = "The Antigravity CLI is not signed in. Use Login to open agy and sign in."
+    return {"ok": False, "error": detail[:400]}
+
+
+def antigravity_cli_account() -> str:
+    """The account agy last signed in with, from its own log (agy keeps the token in the OS keyring)."""
+    root = Path.home() / ".gemini" / "antigravity-cli"
+    logs = sorted((root / "log").glob("cli-*.log"), key=lambda item: item.stat().st_mtime, reverse=True)
+    for path in [root / "cli.log", *logs[:8]]:
+        try:
+            with path.open("rb") as handle:
+                handle.seek(max(0, path.stat().st_size - 2_000_000))
+                text = handle.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        found = re.findall(r"applyAuthResult: email=([^,\s]+@[^,\s]+)", text)
+        if found:
+            return found[-1]
+    return ""
 
 
 def locate_antigravity_icon_path() -> str:
@@ -573,6 +665,15 @@ def antigravity_local_account_status() -> dict:
 
 def locate_cursor_agent() -> str:
     """Locate the separate Cursor Agent CLI (cursor-agent / agent)."""
+    if not hub_core.PLATFORM.is_windows:
+        for candidate in (
+            shutil.which("cursor-agent"),
+            str(Path.home() / ".local" / "bin" / "cursor-agent"),
+            str(Path.home() / ".cursor" / "bin" / "cursor-agent"),
+        ):
+            if candidate and Path(candidate).is_file():
+                return str(Path(candidate))
+        return ""
     local_appdata = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
     candidates = [
         shutil.which("cursor-agent.exe"),

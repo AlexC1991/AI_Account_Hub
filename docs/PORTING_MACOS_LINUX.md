@@ -13,9 +13,74 @@ model-metadata scanning, the system-tray widget, and Signal Rail notifications
 are owned by the modules under `ai_account_hub/`.
 
 This document is the implementation contract for a real macOS or Linux port.
-The repository does not yet contain a signed `.app`, AppImage, or distro
-package, so do not describe either platform as supported until the acceptance
-matrix at the end passes on that operating system.
+The repository now contains a Linux port (platform adapter, XDG paths, Linux
+launchers, Secret Service signing storage) and a Linux PyInstaller/AppImage
+build script, but no signed `.app` or distro package. Do not describe either
+platform as supported until the acceptance matrix at the end passes on that
+operating system; see [Linux port status](#linux-port-status) for what has
+been verified so far.
+
+## Linux port status
+
+Implemented in `ai_account_hub/platform_adapter.py` (Windows behaviour is kept
+in `WindowsAdapter` and is unchanged):
+
+- **Paths**: XDG data (`~/.local/share/ai-account-hub`), state/logs and the
+  discovery report (`~/.local/state/ai-account-hub`) and cache
+  (`~/.cache/ai-account-hub`); relative `XDG_*` values are ignored per the
+  spec. `AI_HUB_LAUNCHER_ROOT` still keeps everything under one root. A
+  pre-existing `~/.codex-account-launcher` is copied once into an empty data
+  root through a staging directory; the legacy directory is never modified and
+  the copy is recorded in `migrated-from-legacy-root.json` and
+  `logs/migration.log`. The path helpers read the XDG variables directly
+  instead of `QStandardPaths` because the backend resolves paths at import
+  time, before a `QApplication` exists.
+- **Provider state**: Claude/Cursor/Antigravity desktop state resolves to
+  `${XDG_CONFIG_HOME:-~/.config}/{Claude,Cursor,Antigravity}`.
+- **Opening files/URLs**: `QDesktopServices` first, `xdg-open` fallback.
+- **Terminals**: CLI/login/logout actions run the provider command as list
+  arguments inside a terminal emulator (`AI_HUB_TERMINAL`, `$TERMINAL`, the
+  desktop's own terminal, then gnome-terminal, kgx, ptyxis, konsole,
+  xfce4-terminal, cosmic-term, alacritty, kitty, foot, wezterm,
+  x-terminal-emulator, xterm). A fixed `sh -c` wrapper receives the title,
+  working directory and command only as positional parameters and applies
+  `CODEX_HOME`/`CLAUDE_CONFIG_DIR` with `env NAME=value`, so nothing from a
+  profile is parsed by a shell. Custom browser commands are tokenised with
+  `shlex` and started without a shell.
+- **Frozen child processes**: PyInstaller's `LD_LIBRARY_PATH` is restored from
+  `LD_LIBRARY_PATH_ORIG` at startup so providers, terminals, browsers and
+  `xdg-open` never load the bundled libraries.
+- **Desktop targets**: Cursor and Antigravity desktops launch detached from a
+  verified executable. Codex Desktop and Claude Desktop account switching,
+  Desktop Login capture, and Desktop-cookie seeding of isolated browser
+  profiles are refused on Linux with a clear message: their state paths and
+  process identity are not verified there, and the Hub never stops processes by
+  a broad name.
+- **Discovery**: Linux candidates add `~/.claude/local`, `~/.cursor/bin`,
+  nvm/bun/volta/npm user bins, Linuxbrew, `/usr/share/cursor`,
+  `/usr/share/antigravity` and `claude-desktop`. No Codex Desktop is guessed.
+  Isolated browser profiles use Chrome, Chromium, Edge or Brave from `PATH`
+  (Snap-confined builds are skipped because they cannot write the Hub's hidden
+  profile directory); otherwise Online opens the system browser.
+- **Window chrome**: native decorations on macOS/Linux (`AI_HUB_FRAMELESS=1`
+  restores the custom frame); the Hub title row keeps its logo and menus.
+  `setDesktopFileName("ai-account-hub")` matches the Wayland app ID to the
+  desktop entry.
+- **Tray, Best Next and Signal Rail**: tray capability is re-checked every 5 s
+  when no tray host exists at startup. With no tray geometry (always the case
+  for StatusNotifierItem trays) Best Next and Signal Rail use the work-area
+  corner (top-right on macOS, bottom-right otherwise). On Wayland the cursor is
+  never used as an anchor, Best Next opens as a frameless top-level that hides
+  when it loses focus (a `Qt.Popup` cannot map there without a transient
+  parent), and Signal Rail is disabled in favour of the desktop notification
+  service (`AI_HUB_SIGNAL_RAIL=1/0` overrides).
+- **Resources**: `platform_adapter.app_resource()` resolves the Codex helper,
+  README and docs from PyInstaller (`sys._MEIPASS`), Nuitka (beside the binary)
+  or the source checkout; Help actions hide when their file is missing.
+- **Logging**: Python and Qt warnings go to
+  `~/.local/state/ai-account-hub/logs/ai-account-hub.log` (Qt's known AT-SPI
+  bridge chatter is kept out of the file).
+- **Community signing**: see [Community signing identity](#community-signing-identity).
 
 ## Non-negotiables
 
@@ -35,6 +100,9 @@ matrix at the end passes on that operating system.
 ```text
 main.py                         thin exception-logging entry point
 ai_account_hub/app.py           QApplication bootstrap
+ai_account_hub/platform_adapter.py
+                                OS decisions: paths, launches, resources,
+                                window/tray policy, secure key storage
 ai_account_hub/data.py          UI-facing profile and usage API
 ai_account_hub/engine.py        provider discovery, refresh, launch and actions
 ai_account_hub/engine_claude_desktop.py
@@ -155,6 +223,8 @@ implement an explicit one-time migration with a backup and a diagnostic log.
 
 The source launcher should fail clearly if dependency installation fails. Do
 not use `pip install ... || true`, because that hides the actual startup error.
+`Start-AI-Account-Hub.sh` implements the script below (it also uses `uv` for
+uv-created environments that have no pip).
 
 ```sh
 #!/usr/bin/env sh
@@ -327,11 +397,15 @@ cookie.
 
 ### Community signing identity
 
-Public Community results remain readable on every platform, but opt-in uploads
-currently fail closed outside Windows because
-`ai_account_hub/core/community_identity.py` protects its P-256 private key with
-user-scoped DPAPI. A macOS or Linux port must replace only the secure-storage
-adapter, not the signed protocol:
+Public Community results remain readable on every platform. Opt-in uploads
+use a per-OS secure-storage adapter in
+`ai_account_hub/core/community_identity.py`: user-scoped DPAPI on Windows
+(unchanged file format) and the Secret Service on Linux (`secretstorage`,
+installed only on Linux through a requirements marker; the identity file keeps
+only the public key and lookup attributes including the owning UID). macOS
+still fails closed. A missing, locked or default-less keyring reports a clear
+unavailable state before the consent dialog and never falls back. A port must
+replace only the secure-storage adapter, not the signed protocol:
 
 - macOS: store the PKCS#8 private key in Keychain with access limited to the Hub.
 - Linux: store it in Secret Service/libsecret and report a clear unavailable
@@ -342,6 +416,11 @@ adapter, not the signed protocol:
   environment variable, or a bundled shared upload secret.
 - Port tests must cover create/load/delete, changed-user failure, replay
   rejection, and signed withdrawal before enabling the toggle.
+  `tests/test_community_identity_storage.py` covers these for Linux with an
+  in-memory Secret Service (replay rejection itself is enforced by the Worker's
+  nonce table; the client test checks every signed request carries a fresh
+  nonce). The real backend was also exercised against an isolated
+  `gnome-keyring-daemon` on a private D-Bus session.
 
 ## Window chrome
 
@@ -355,6 +434,35 @@ platform:
 
 Test keyboard movement, screen-reader names, maximize/restore, high DPI, and
 multiple desktops before retaining the custom frame on a target OS.
+
+## Linux build
+
+`scripts/build-linux.sh` builds the Linux standalone artifact with PyInstaller
+one-folder mode (`packaging/AI-Account-Hub-linux.spec`, the same resource layout
+as the Windows spec). `pyside6-deploy`/Nuitka remains an option, but PyInstaller
+needs no system packages and matches the Windows pipeline. The script:
+
+1. creates `.venv-build` (uv when available) from `requirements.txt` and
+   `requirements-build.txt` (`--install-deps` refreshes it);
+2. runs PyInstaller into `build/linux/dist/AI-Account-Hub`;
+3. runs the frozen `--smoke-test` with a temporary `HOME` and
+   `AI_HUB_LAUNCHER_ROOT`, and checks the helper scripts, assets, README, docs
+   and the Wayland/xcb Qt platform plugins are present;
+4. fails if the bundle contains profiles, auth files, cookies, browser
+   storage, history databases, logs, discovery reports, tests or other private
+   paths;
+5. writes `release/linux/AI-Account-Hub-<version>-linux-<arch>.tar.gz` (with
+   `share/applications/ai-account-hub.desktop` and a 256 px icon) and, unless
+   `--no-appimage` is given, `AI-Account-Hub-<version>-<arch>.AppImage` using
+   the official `appimagetool` and type2 runtime downloaded once into
+   `~/.cache/ai-account-hub-build` (`APPIMAGETOOL`/`APPIMAGE_RUNTIME` override;
+   extract-and-run mode, so FUSE is not required to build);
+6. smoke-tests the AppImage and writes a `.sha256.txt`.
+
+The bundle carries the build host's glibc baseline (build on the oldest
+distribution you intend to support). Node.js stays an external dependency for
+Codex limit probes. `libxcb-cursor0` is only bundled when installed on the
+build host; without it X11/XWayland sessions need that package on the target.
 
 ## Test commands
 
@@ -393,3 +501,24 @@ desktop VM:
 Finally, build and test each artifact on its target OS. A Windows build passing
 offscreen Qt tests is useful, but it is not evidence that Cocoa, X11, Wayland,
 bundle signing, or native provider launching works.
+
+### Linux Wayland status (Pop!_OS 24.04, COSMIC, one machine)
+
+Checked with a temporary `HOME` and `AI_HUB_LAUNCHER_ROOT`; no provider CLI
+was installed on the test machine. Linux X11 has not been tested (an XWayland
+`xcb` run needs `libxcb-cursor0`, which was not installed).
+
+| Area | Status |
+|---|---|
+| Source launch and frozen standalone launch | Verified: `Start-AI-Account-Hub.sh`, the one-folder binary and the AppImage (FUSE mode) stayed up for 10-12 s with an empty log |
+| Fresh first run with no providers | Verified (only `claude-desktop` was discoverable; no CLIs) |
+| Provider installed after startup + restart/rescan | Not verified (discovery covered by unit tests only) |
+| Correct data/config/cache paths | Data/state paths and legacy-root migration verified live; cache and provider config paths by unit test |
+| Desktop, CLI, Online and Open Folder actions | Not verified live. Terminal argv is unit-tested and `cosmic-term -e` was checked by hand; Codex/Claude Desktop switching is intentionally unavailable |
+| Tray available and tray unavailable behavior | Tray available verified in a scripted source run (StatusNotifierItem, no geometry); unavailable and late-tray paths not verified live |
+| Best Next placement and account switching | Scripted source run: Best Next maps as a top-level window placed by the compositor; switching not verified |
+| Signal Rail placement, stack and click behavior | Fallback: Signal Rail disabled on Wayland; a native notification was delivered in a scripted source run |
+| Auto refresh while main window is hidden | Not verified |
+| Packaged resources and Codex helper resolution | Verified, including an install path with spaces and non-ASCII characters |
+| No console/terminal left open | Verified for launch |
+| No private data inside build artifact | Verified by the build-script audit |

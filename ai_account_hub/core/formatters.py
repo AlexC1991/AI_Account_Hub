@@ -100,7 +100,7 @@ def calendar_reset_chip_label(marker: object) -> str:
     text = str(marker or "").strip()
     estimated = "estimate" in text.lower()
     account = re.split(r"\s+weekly\s+reset", text, maxsplit=1, flags=re.IGNORECASE)[0]
-    account = re.sub(r"\b(claude\s+code|antigravity|codex|cursor)\b", "", account, flags=re.IGNORECASE)
+    account = re.sub(r"\b(claude\s+code|antigravity|codex|cursor|grok\s+build)\b", "", account, flags=re.IGNORECASE)
     account = re.sub(r"\baccount\b", "", account, flags=re.IGNORECASE)
     account = re.sub(r"\s+", " ", account).strip()
     if not account:
@@ -111,7 +111,8 @@ def calendar_reset_chip_label(marker: object) -> str:
                 for key, label in (
                     ("claude", "Claude"),
                     ("codex", "Codex"),
-                    ("cursor", "Cursor"),
+                    ("cursor", "Grok Build"),
+                    ("grok", "Grok Build"),
                     ("antigravity", "Antigravity"),
                 )
                 if key in lowered

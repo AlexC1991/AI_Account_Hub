@@ -41,6 +41,7 @@ else:  # Keep the backport out of Python 3.12 frozen builds.
 MODULE_DIR = Path(__file__).resolve().parent
 PACKAGE_DIR = MODULE_DIR.parent  # the ai_account_hub package root
 
+from ai_account_hub import platform_adapter as _platform  # noqa: E402
 from .provider_discovery import (  # noqa: E402
     default_report_path,
     discover_provider_tools,
@@ -73,8 +74,16 @@ DARK = "#1c2922"
 
 SCRIPT_DIR = PACKAGE_DIR              # ai_account_hub/ package root (holds assets/)
 REPO_ROOT = PACKAGE_DIR.parent        # repository root (holds scripts/, main.py)
-HELPER_PATH = REPO_ROOT / "scripts" / "codex-account-limits-helper.mjs"
-LAUNCHER_ROOT = Path(os.environ.get("AI_HUB_LAUNCHER_ROOT", str(Path.home() / ".codex-account-launcher"))).expanduser()
+PLATFORM = _platform.current()
+# Source checkouts, PyInstaller and Nuitka bundles resolve the helper through
+# the platform adapter; Windows one-folder builds still mirror it beside the
+# package so this is the same path there.
+HELPER_PATH = PLATFORM.app_resource("scripts/codex-account-limits-helper.mjs")
+# Windows (and AI_HUB_LAUNCHER_ROOT): one root, ~/.codex-account-launcher.
+# Linux: XDG data/state/cache roots. macOS: Application Support/Logs/Caches.
+RUNTIME_PATHS = _platform.runtime_paths()
+LAUNCHER_ROOT = RUNTIME_PATHS.data
+LOG_ROOT = RUNTIME_PATHS.logs
 PROFILES_FILE = LAUNCHER_ROOT / "profiles.json"
 DESKTOP_BACKUP_ROOT = LAUNCHER_ROOT / "desktop-default-backup"
 DESKTOP_ACTIVE_PROFILE_PATH = LAUNCHER_ROOT / "desktop-active-profile.json"
@@ -82,7 +91,7 @@ SETTINGS_FILE = LAUNCHER_ROOT / "ai-hub-calendar-settings.json"
 HISTORY_DB_FILE = LAUNCHER_ROOT / "ai-hub-history.sqlite3"
 NATIVE_THREADS_FILE = LAUNCHER_ROOT / "native-threads.json"
 BROWSER_PROFILES_ROOT = LAUNCHER_ROOT / "browser-profiles"
-ICON_CACHE_ROOT = LAUNCHER_ROOT / "icon-cache"
+ICON_CACHE_ROOT = RUNTIME_PATHS.cache / "icon-cache"
 DISCOVERY_REPORT_FILE = default_report_path()
 DEFAULT_ACCOUNTS_ROOT = Path.home() / ".codex-accounts"
 HUB_ACCOUNTS_ROOT = Path.home() / ".ai-account-hub"
@@ -94,10 +103,12 @@ APPDATA_ROOT = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roa
 LOCALAPPDATA_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
 PROGRAMFILES_ROOT = Path(os.environ.get("ProgramFiles", "C:/Program Files"))
 PROGRAMFILES_X86_ROOT = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)"))
-CLAUDE_ROAMING_HOME = APPDATA_ROOT / "Claude"
-CURSOR_ROAMING_HOME = APPDATA_ROOT / "Cursor"
+# Provider-owned desktop state: %APPDATA% on Windows, XDG_CONFIG_HOME on Linux,
+# Application Support on macOS.
+CLAUDE_ROAMING_HOME = PLATFORM.provider_state_paths("claude")["desktop"]
+CURSOR_ROAMING_HOME = PLATFORM.provider_state_paths("cursor")["desktop"]
 CURSOR_HOME = Path.home() / ".cursor"
-ANTIGRAVITY_ROAMING_HOME = APPDATA_ROOT / "Antigravity"
+ANTIGRAVITY_ROAMING_HOME = PLATFORM.provider_state_paths("antigravity")["desktop"]
 ANTIGRAVITY_HOME = Path.home() / ".antigravity"
 ANTIGRAVITY_PROGRAM_DIR = LOCALAPPDATA_ROOT / "Programs" / "Antigravity"
 
@@ -435,6 +446,8 @@ def provider_key(profile: dict) -> str:
         "google": "antigravity",
         "google-gemini": "antigravity",
         "cursor-ai": "cursor",
+        "grok": "cursor",
+        "grok-build": "cursor",
         "curser": "cursor",
     }
     return aliases.get(raw, raw)
@@ -486,7 +499,7 @@ def provider_label(profile: dict) -> str:
         "codex": "Codex",
         "claude": "Claude Code",
         "antigravity": "Antigravity",
-        "cursor": "Cursor",
+        "cursor": "Grok Build",
     }.get(provider, provider.title() or "Account")
 
 
@@ -521,6 +534,10 @@ def provider_capability(profile: dict) -> dict[str, str]:
         if has_limit_text:
             return {"label": "Parsed limits", "state": "ready", "detail": "Claude Code /usage supplies limits, but local usage buckets are empty."}
         return {"label": "Login metadata", "state": "login", "detail": "Claude Desktop/Code login is detected, but usage limits have not been parsed yet."}
+    if provider == "antigravity" and str(profile.get("weeklyLimitUsedPercent") or "").strip():
+        return {"label": "CLI limits", "state": "ready", "detail": "agy usage supplies the weekly allowance; local agy conversations supply usage."}
+    if provider == "cursor" and str(profile.get("weeklyLimitUsedPercent") or "").strip():
+        return {"label": "CLI limits", "state": "ready", "detail": "The Grok CLI /usage view supplies the allowance shared with Grok Bot; local Grok Build sessions supply usage."}
     if provider in {"cursor", "antigravity"}:
         state = effective_state(profile)
         if state == "login":
@@ -808,7 +825,7 @@ def effective_state(profile: dict) -> str:
         # polling when the optional Desktop application is closed.
         return "ready" if cli_ready else "login"
     if provider in {"cursor", "antigravity"}:
-        if "login not detected" in last_error.lower():
+        if "login not detected" in last_error.lower() or "not signed in" in last_error.lower():
             return "login"
         if last_error:
             return "error"
@@ -982,6 +999,9 @@ def save_profiles(profiles: list[dict]) -> None:
 
 
 def locate_claude_desktop_path() -> str:
+    if not PLATFORM.is_windows:
+        # POSIX desktop targets come from provider_discovery's shared scanner.
+        return ""
     from ai_account_hub.core.locators import get_appx_install_location  # avoid import cycle
     install = get_appx_install_location("Claude")
     candidates: list[Path] = []
@@ -1078,13 +1098,16 @@ def ensure_file_credential_store(profile: dict) -> str:
 
 
 def run_capture(executable: str, args: list[str], cwd: str | Path, env: dict[str, str] | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
-    merged_env = os.environ.copy()
+    merged_env = PLATFORM.subprocess_env()
     if env:
         merged_env.update(env)
     return subprocess.run(
         [executable, *args],
         cwd=str(cwd),
         env=merged_env,
+        # Never inherit stdin. The Electron bridge talks to its host over stdin, and a
+        # CLI such as `claude -p` that sees a pipe waits for it to close (a 45 s timeout).
+        stdin=subprocess.DEVNULL,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -1096,7 +1119,7 @@ def run_capture(executable: str, args: list[str], cwd: str | Path, env: dict[str
 
 def windows_file_version(path: str | Path) -> str:
     target = Path(str(path))
-    if not target.exists():
+    if not PLATFORM.is_windows or not target.exists():
         return ""
     script = f"(Get-Item -LiteralPath {quote_ps(target)}).VersionInfo.ProductVersion"
     try:
@@ -1105,6 +1128,7 @@ def windows_file_version(path: str | Path) -> str:
             text=True,
             encoding="utf-8",
             errors="replace",
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=5,
             creationflags=CREATE_NO_WINDOW,

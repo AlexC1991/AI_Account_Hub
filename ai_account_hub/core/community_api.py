@@ -295,6 +295,7 @@ class TestCommunityApi:
     mode = "test"
     endpoint = TEST_API_URL
     supports_submissions = True
+    signing_unavailable_reason = ""
 
     def __init__(self) -> None:
         self._submissions: list[dict] = []
@@ -421,8 +422,9 @@ class TestCommunityApi:
 class CloudflareCommunityApi:
     """Public aggregate reader and signed, opt-in submission client.
 
-    The desktop knows only the Worker URL. Its private signing key stays in a
-    DPAPI-protected machine-local file and no Cloudflare credential is shipped.
+    The desktop knows only the Worker URL. Its private signing key stays in
+    the platform's secure store (Windows DPAPI-protected file, Linux Secret
+    Service) and no Cloudflare credential is shipped.
     """
 
     mode = "cloudflare-staging"
@@ -447,12 +449,9 @@ class CloudflareCommunityApi:
             )
         self.endpoint = endpoint
         self._timeout = max(1.0, min(float(timeout_seconds), 30.0))
-        launcher_root = Path(
-            os.environ.get(
-                "AI_HUB_LAUNCHER_ROOT",
-                str(Path.home() / ".codex-account-launcher"),
-            )
-        ).expanduser()
+        from ai_account_hub import platform_adapter
+
+        launcher_root = platform_adapter.runtime_paths().data
         self._identity_store = CommunityIdentityStore(
             Path(identity_path) if identity_path else launcher_root / "community-identity.json"
         )
@@ -585,6 +584,12 @@ class CloudflareCommunityApi:
         result.setdefault("endpoint", self.endpoint)
         result["networkRequest"] = True
         return result
+
+    @property
+    def signing_unavailable_reason(self) -> str:
+        """Why signed uploads cannot work here, or an empty string."""
+
+        return self._identity_store.unavailable_reason()
 
     @property
     def installation_id(self) -> str:

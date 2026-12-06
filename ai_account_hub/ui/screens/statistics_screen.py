@@ -61,9 +61,15 @@ from ai_account_hub.ui.screens.statistics_community import (
     StatisticsCommunityMixin,
 )
 from ai_account_hub.ui.screens.statistics_compare import StatisticsCompareMixin
+from ai_account_hub.ui.screens.statistics_insights import StatisticsInsightsMixin
 
 
-class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget):
+def _statistics_provider(profile: dict) -> str:
+    key = hub_core.provider_key(profile)
+    return "grok" if key == "cursor" else key
+
+
+class StatisticsScreen(StatisticsInsightsMixin, StatisticsCompareMixin, StatisticsCommunityMixin, QWidget):
     activity = Signal(str)
     history_updated = Signal()
 
@@ -485,14 +491,18 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
         compare_scroll.setWidget(self.compare_content)
 
         community_scroll = self._build_community_page()
+        behaviour_scroll = self._build_behaviour_page()
+        limits_scroll = self._build_limits_page()
 
         self.statistics_stack = QStackedWidget()
         self.statistics_stack.addWidget(scroll)
+        self.statistics_stack.addWidget(behaviour_scroll)
+        self.statistics_stack.addWidget(limits_scroll)
         self.statistics_stack.addWidget(model_scroll)
         self.statistics_stack.addWidget(productivity_scroll)
         self.statistics_stack.addWidget(compare_scroll)
         self.statistics_stack.addWidget(community_scroll)
-        self._statistics_sections = ("overview", "models", "productivity", "compare", "community")
+        self._statistics_sections = ("overview", "behaviour", "limits", "models", "productivity", "compare", "community")
         self._active_statistics_section = "overview"
         self._dirty_chart_sections = set(self._statistics_sections)
 
@@ -505,15 +515,17 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
         self.statistics_nav_buttons = {}
         for number, key, title in (
             ("01", "overview", "Overview"),
-            ("02", "models", "Models"),
-            ("03", "productivity", "Productivity"),
-            ("04", "compare", "Compare"),
-            ("05", "community", "Community"),
+            ("02", "behaviour", "Behaviour"),
+            ("03", "limits", "Limits"),
+            ("04", "models", "Models"),
+            ("05", "productivity", "Productivity"),
+            ("06", "compare", "Compare"),
+            ("07", "community", "Community"),
         ):
             button = make_button(f"{number}\n{title}", "ghost")
             button.setObjectName("statisticsNavButton")
             button.setCheckable(True)
-            button.setMinimumHeight(66)
+            button.setMinimumHeight(56)
             button.setCursor(Qt.PointingHandCursor)
             button.clicked.connect(
                 lambda _checked=False, section_key=key: self._select_statistics_section(section_key)
@@ -673,6 +685,7 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
         )
         if community:
             self._render_community()
+        self._render_insight_page(section)
         if section in getattr(self, "_dirty_chart_sections", set()):
             self._render_section_charts(section)
 
@@ -726,19 +739,16 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
         self.account_filter.blockSignals(True)
         self.account_filter.clear()
         self.account_filter.addItem("All visible accounts", "all")
-        visible_providers = {
-            hub_core.provider_key(profile)
-            for profile in self._profiles
-            if not bool(profile.get("hidden"))
-            and hub_core.provider_key(profile) in {"codex", "claude"}
-        }
-        if "codex" in visible_providers:
-            self.account_filter.addItem("All Codex accounts", "provider:codex")
-        if "claude" in visible_providers:
-            self.account_filter.addItem("All Claude accounts", "provider:claude")
-        for profile in self._profiles:
-            if not bool(profile.get("hidden")) and hub_core.provider_key(profile) in {"codex", "claude"}:
-                self.account_filter.addItem(str(profile.get("name") or "Account"), hub_core.profile_id(profile))
+        visible = [profile for profile in self._profiles if not bool(profile.get("hidden"))]
+        # Statistics rows name Grok Build "grok"; its profiles keep the stored key "cursor".
+        for key, label in (("codex", "Codex"), ("claude", "Claude"), ("grok", "Grok Build"), ("antigravity", "Antigravity")):
+            if any(_statistics_provider(profile) == key for profile in visible):
+                self.account_filter.addItem(f"All {label} accounts", f"provider:{key}")
+        for profile in visible:
+            if _statistics_provider(profile) in {"codex", "claude", "grok", "antigravity"}:
+                self.account_filter.addItem(
+                    f"{hub_core.provider_label(profile)} · {profile.get('name') or 'Account'}", hub_core.profile_id(profile)
+                )
         index = self.account_filter.findData(selected)
         self.account_filter.setCurrentIndex(index if index >= 0 else 0)
         self.account_filter.blockSignals(False)
@@ -808,6 +818,7 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
         )
         self._view = view
         self._render()
+        self._render_insight_page(self._active_statistics_section)
         if hasattr(self, "community_provider"):
             self._refresh_community_results()
 
@@ -823,7 +834,7 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
             and (
                 selected == "all"
                 or hub_core.profile_id(profile) == selected
-                or (selected_provider and hub_core.provider_key(profile) == selected_provider)
+                or (selected_provider and _statistics_provider(profile) == selected_provider)
             )
         ]
 
@@ -1199,6 +1210,9 @@ class StatisticsScreen(StatisticsCompareMixin, StatisticsCommunityMixin, QWidget
         self.productivity_content.setStyleSheet(f"background:{tokens['bg']};")
         self.compare_content.setStyleSheet(f"background:{tokens['bg']};")
         self.community_content.setStyleSheet(f"background:{tokens['bg']};")
+        self.behaviour_content.setStyleSheet(f"background:{tokens['bg']};")
+        self.limits_content.setStyleSheet(f"background:{tokens['bg']};")
+        self._render_insight_page(getattr(self, "_active_statistics_section", ""))
         self.scan_spinner.set_color(tokens["accent"])
         self.statistics_rail.setStyleSheet(
             f"QFrame#statisticsRail{{background:{tokens['panel']};"

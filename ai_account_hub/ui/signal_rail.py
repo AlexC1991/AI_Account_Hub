@@ -106,15 +106,21 @@ class SignalRailToast(QWidget):
         tokens: dict[str, str],
         timeout_ms: int,
     ) -> None:
-        super().__init__(
-            None,
+        flags = (
             # Qt.Tool keeps a top-level overlay out of the normal taskbar/dock
             # window list; ShowWithoutActivating prevents it stealing typing.
             Qt.Tool
             | Qt.FramelessWindowHint
             | Qt.WindowStaysOnTopHint
-            | Qt.NoDropShadowWindowHint,
+            | Qt.NoDropShadowWindowHint
         )
+        from ai_account_hub import platform_adapter
+
+        if platform_adapter.current().overlays_bypass_window_manager():
+            # XWayland on COSMIC: only override-redirect windows keep the
+            # position the rail asks for.
+            flags |= Qt.X11BypassWindowManagerHint
+        super().__init__(None, flags)
         self.notification = notification
         self._tokens = tokens
         self._timeout_ms = max(1000, int(timeout_ms))
@@ -371,6 +377,13 @@ class SignalRailToast(QWidget):
         super().mouseReleaseEvent(event)
 
 
+def _corner_point(geometry: QRect, corner: str) -> QPoint:
+    corner = str(corner or "bottom-right").lower()
+    x = geometry.left() if "left" in corner else geometry.right()
+    y = geometry.top() if "top" in corner else geometry.bottom()
+    return QPoint(x, y)
+
+
 class SignalRailManager(QObject):
     """Own up to three tray/work-area-anchored Signal Rail overlays."""
 
@@ -381,11 +394,27 @@ class SignalRailManager(QObject):
         tokens: dict[str, str],
         anchor_rect: Callable[[], QRect | None] | None = None,
         parent: QObject | None = None,
+        *,
+        fallback_corner: str | None = None,
+        supported: Callable[[], bool] | None = None,
+        work_area: Callable[[], tuple[QRect, str] | None] | None = None,
     ) -> None:
         super().__init__(parent)
         self._tokens = tokens
         self._anchor_rect = anchor_rect
+        # Optional (work area, corner) override for hosts where Qt's screen
+        # work area is wrong, e.g. XWayland ignoring a Wayland taskbar.
+        self._work_area = work_area
         self._toasts: list[SignalRailToast] = []
+        from ai_account_hub import platform_adapter
+
+        adapter = platform_adapter.current()
+        # Used only when the tray reports no geometry: top-right on macOS,
+        # bottom-right on Windows and most Linux desktops.
+        self._fallback_corner = fallback_corner or adapter.signal_rail_fallback_corner()
+        # Wayland compositors cannot place the overlay; the tray controller
+        # then uses the desktop notification service instead (never both).
+        self._supported = supported or adapter.signal_rail_supported
 
     @property
     def active_toasts(self) -> tuple[SignalRailToast, ...]:
@@ -396,7 +425,7 @@ class SignalRailManager(QObject):
         notification: AccountNotification,
         timeout_ms: int | None = None,
     ) -> bool:
-        if QApplication.primaryScreen() is None:
+        if QApplication.primaryScreen() is None or not self._supported():
             return False
         # Remove the oldest card synchronously before placing the new one, so a
         # burst never creates an off-screen fourth window during animations.
@@ -438,20 +467,30 @@ class SignalRailManager(QObject):
         self.reposition()
 
     def _targets(self) -> tuple[dict[SignalRailToast, QPoint], bool]:
+        override = self._work_area() if self._work_area is not None else None
+        if override is not None and override[0].isValid():
+            area, corner = override
+            return self._stack(area, area, _corner_point(area, corner))
         anchor_rect = self._anchor_rect() if self._anchor_rect is not None else None
         if anchor_rect is not None and anchor_rect.isValid():
             anchor = anchor_rect.center()
             screen = QApplication.screenAt(anchor) or QApplication.primaryScreen()
         else:
-            # Tray hosts can briefly report an empty rectangle while restarting.
-            # The current Windows fallback is bottom-right; a platform adapter
-            # can select top-right for a macOS menu-bar status item.
+            # Tray hosts can briefly report an empty rectangle while restarting,
+            # and StatusNotifierItem trays never expose one. Use the platform
+            # work-area corner (bottom-right on Windows/Linux, top-right macOS).
             screen = QApplication.primaryScreen()
-            anchor = screen.geometry().bottomRight() if screen is not None else QPoint()
+            anchor = _corner_point(screen.geometry(), self._fallback_corner) if screen is not None else QPoint()
         if screen is None:
             return {}, True
-        available = screen.availableGeometry()
-        geometry = screen.geometry()
+        return self._stack(screen.availableGeometry(), screen.geometry(), anchor)
+
+    def _stack(
+        self,
+        available: QRect,
+        geometry: QRect,
+        anchor: QPoint,
+    ) -> tuple[dict[SignalRailToast, QPoint], bool]:
         # A top menu bar/tray stacks downward; a bottom taskbar stacks upward.
         # This is also the decision point for a macOS/Linux platform adapter.
         right_side = anchor.x() >= geometry.center().x()

@@ -24,9 +24,8 @@ from ai_account_hub.ui.tokens import PROVIDER_COLORS, PROVIDER_LETTERS, PROVIDER
 if demo_data.DEMO:
     L.history_usage_entries = demo_data.demo_history_entries
 
-LAUNCHER_ROOT = Path(
-    os.environ.get("AI_HUB_LAUNCHER_ROOT", str(Path.home() / ".codex-account-launcher"))
-).expanduser()
+# Same root as hub_core: AI_HUB_LAUNCHER_ROOT, else the platform data root.
+LAUNCHER_ROOT = L.LAUNCHER_ROOT
 PROFILES_FILE = LAUNCHER_ROOT / "profiles.json"
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 _PROVIDER_ICON_CACHE: dict[str, str] = {}
@@ -66,7 +65,8 @@ def provider_icon_path(profile: dict) -> str:
     locators = {
         "codex": ("codex-icon.png", getattr(L, "locate_codex_icon_path", None)),
         "claude": ("claude-icon.png", getattr(L, "locate_claude_icon_path", None)),
-        "cursor": ("cursor-icon.png", getattr(L, "locate_cursor_icon_path", None)),
+        # Grok Build: the bundled icon, never the Cursor app icon found on disk.
+        "cursor": ("grok-icon.png", None),
         "antigravity": ("antigravity-icon.png", getattr(L, "locate_antigravity_icon_path", None)),
     }
     asset_name, locator = locators.get(provider, ("", None))

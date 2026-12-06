@@ -1,0 +1,55 @@
+{
+  "name": "ai-account-hub-electron",
+  "version": "1.2.0",
+  "description": "AI Account Hub's Electron desktop edition",
+  "author": "AI Account Hub",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "build:ui": "esbuild src/app.js src/tray.js --bundle --platform=browser --target=chrome140 --outdir=src/generated",
+    "start": "npm run build:ui && electron .",
+    "demo": "npm run build:ui && electron . --demo",
+    "build:backend": "python scripts/build_backend.py",
+    "build:win": "npm run build:ui && npm run build:backend && electron-builder --win nsis --x64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.6.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2"
+  },
+  "build": {
+    "appId": "com.aiaccounthub.electron",
+    "productName": "AI Account Hub Electron",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/backend",
+        "to": "backend"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "AI Account Hub LICENSE.txt"
+      }
+    ],
+    "win": {
+      "icon": "src/assets/hub.ico",
+      "signExecutable": false
+    },
+    "nsis": {
+      "artifactName": "AI-Account-Hub-Electron-${version}-Setup.${ext}",
+      "oneClick": false,
+      "installerIcon": "src/assets/hub.ico",
+      "uninstallerIcon": "src/assets/hub.ico",
+      "allowToChangeInstallationDirectory": true,
+      "createStartMenuShortcut": true,
+      "createDesktopShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

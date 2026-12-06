@@ -30,7 +30,7 @@ from ai_account_hub.core.model_analytics import (
 )
 
 
-PARSER_VERSION = 5  # bump: globally deduplicate branched Claude message history
+PARSER_VERSION = 7  # bump: edits inside Codex exec patches, Claude interruptions
 DEFAULT_HISTORY_DAYS = 180
 MAX_LIMIT_GAP_MINUTES = 20
 MAX_TASK_SPAN_HOURS = 4
@@ -45,6 +45,9 @@ _TEST_PATTERN = re.compile(
     r"cargo\s+test|go\s+test|dotnet\s+test|mvn\s+test|gradle\s+test|"
     r"ctest|vitest|jest)\b"
 )
+# Newer Codex edits files through apply_patch inside the "exec" tool; no patch_apply_end event follows.
+_PATCH_FILE_PATTERN = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$", re.MULTILINE)
+_CLAUDE_INTERRUPTED = "[Request interrupted by user"
 _EXIT_CODE_PATTERN = re.compile(r"(?im)^\s*Exit code:\s*(-?\d+)\s*$")
 # Newer Codex models (e.g. gpt-5.6-*) invoke the "exec" custom tool with a
 # JS-ish body instead of a JSON object, e.g.
@@ -146,6 +149,14 @@ def _new_task(
         "linesDeleted": 0,
         "rollbacks": 0,
         "compactions": 0,
+        # Context at the turn's first and largest model call, and the window when the log reports it.
+        "contextStart": 0,
+        "contextPeak": 0,
+        "contextWindow": 0,
+        # Whether the turn's last tool call failed, and whether its last test run failed.
+        "endedOnError": False,
+        "endedOnFailedTest": False,
+        "interrupted": False,
         "activityShape": "Investigation",
         "provenance": "observed",
     }
@@ -368,6 +379,7 @@ def _parse_codex_file(
     current_model = ""
     current_effort = ""
     pending_calls: dict[str, tuple[str, bool]] = {}
+    patched_calls: set[str] = set()
     seen_events: set[str] = set()
 
     def get_task(turn_id: object = "") -> dict[str, Any]:
@@ -442,9 +454,16 @@ def _parse_codex_file(
                     task["compactions"] += 1
                 elif event_type == "mcp_tool_call_end":
                     result = value.get("result") if isinstance(value.get("result"), dict) else {}
-                    if result and "Ok" not in result:
+                    failed = bool(result) and "Ok" not in result
+                    task["endedOnError"] = failed
+                    if failed:
                         task["toolErrors"] += 1
+                elif event_type == "patch_apply_end" and not bool(value.get("success")):
+                    task["endedOnError"] = True
                 elif event_type == "patch_apply_end" and bool(value.get("success")):
+                    task["endedOnError"] = False
+                    if str(value.get("call_id") or "") in patched_calls:
+                        continue
                     event_id = str(value.get("call_id") or f"{timestamp}:{line_number}")
                     event_hash = _hash(f"patch|{session_id}|{event_id}")
                     if event_hash in seen_events:
@@ -469,6 +488,11 @@ def _parse_codex_file(
                         continue
                     seen_events.add(event_hash)
                     uncached, cached, cache_write, reasoning, output, total = _exclusive_openai_usage(usage)
+                    context = uncached + cached + cache_write
+                    if context and not task["contextStart"]:
+                        task["contextStart"] = context
+                    task["contextPeak"] = max(task["contextPeak"], context)
+                    task["contextWindow"] = max(task["contextWindow"], _number(info.get("model_context_window")))
                     task["inputTokens"] += uncached
                     task["cachedInputTokens"] += cached
                     task["cacheCreationTokens"] += cache_write
@@ -496,6 +520,22 @@ def _parse_codex_file(
                     if is_test:
                         task["tests"] += 1
                 pending_calls[call_id] = (name, is_test)
+                raw = value.get("arguments") or value.get("input") or ""
+                text = raw if isinstance(raw, str) else json.dumps(raw, default=str)
+                if "*** Begin Patch" in text:
+                    if "\n" not in text:
+                        # JSON-encoded arguments keep the patch's newlines escaped.
+                        text = text.replace("\\n", "\n")
+                    files = _PATCH_FILE_PATTERN.findall(text)
+                    if files:
+                        patched_calls.add(call_id)
+                        task["edits"] += 1
+                        task["fileHashes"].extend(_hash(file_path) for file_path in files)
+                        for patch_line in text.split("\n"):
+                            if patch_line.startswith("+") and not patch_line.startswith("+++"):
+                                task["linesAdded"] += 1
+                            elif patch_line.startswith("-") and not patch_line.startswith("---"):
+                                task["linesDeleted"] += 1
             elif response_type in {"function_call_output", "custom_tool_call_output"}:
                 call_id = str(value.get("call_id") or value.get("id") or "")
                 call = pending_calls.get(call_id)
@@ -505,14 +545,20 @@ def _parse_codex_file(
                 output = value.get("output")
                 output_text = output if isinstance(output, str) else json.dumps(output, default=str)
                 match = _EXIT_CODE_PATTERN.search(output_text)
+                failed = False
                 if match:
                     exit_code = int(match.group(1))
-                    if exit_code != 0:
+                    failed = exit_code != 0
+                    if failed:
                         task["toolErrors"] += 1
                     elif call[1]:
                         task["testsPassed"] += 1
+                    if call[1]:
+                        task["endedOnFailedTest"] = failed
                 elif "script error" in output_text.lower() or "exit code: 1" in output_text.lower():
+                    failed = True
                     task["toolErrors"] += 1
+                task["endedOnError"] = failed
 
     payload["tasks"] = [_finalize_task(task) for task in tasks.values() if task.get("modelId")]
     return payload
@@ -530,6 +576,18 @@ def _claude_real_user(row: dict, message: dict) -> bool:
         if block_types and block_types <= {"tool_result"}:
             return False
     return message.get("role") == "user"
+
+
+def _claude_interruption(message: dict) -> bool:
+    """Claude Code records a stopped turn as a user message "[Request interrupted by user...]"."""
+    content = message.get("content")
+    if isinstance(content, str):
+        return content.startswith(_CLAUDE_INTERRUPTED)
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and block.get("type") == "text"
+        and str(block.get("text") or "").startswith(_CLAUDE_INTERRUPTED)
+        for block in content
+    )
 
 
 def _parse_claude_file(path: Path, profile_id: str) -> dict:
@@ -559,6 +617,10 @@ def _parse_claude_file(path: Path, profile_id: str) -> dict:
                 project_id = _hash(row.get("cwd"))
             row_type = str(row.get("type") or "")
             message = row.get("message") if isinstance(row.get("message"), dict) else {}
+            if row_type == "user" and _claude_interruption(message):
+                if current_task in tasks:
+                    tasks[current_task]["interrupted"] = True
+                continue
             if row_type == "user" and _claude_real_user(row, message):
                 user_id = str(row.get("uuid") or row.get("promptId") or f"user-{row_number}")
                 current_task = _task_id("claude", session_id, user_id)
@@ -571,6 +633,9 @@ def _parse_claude_file(path: Path, profile_id: str) -> dict:
                 tasks.setdefault(current_task, task)
                 continue
 
+            if row_type == "system" and row.get("subtype") == "compact_boundary" and current_task in tasks:
+                tasks[current_task]["compactions"] += 1
+                continue
             content = message.get("content")
             if row_type == "user" and isinstance(content, list):
                 for block in content:
@@ -633,6 +698,10 @@ def _parse_claude_file(path: Path, profile_id: str) -> dict:
             "linesDeleted": 0,
             "hasResponse": False,
             "resolvedTools": 0,
+            "context": _number(usage.get("input_tokens")) + _number(usage.get("cache_creation_input_tokens"))
+            + _number(usage.get("cache_read_input_tokens")),
+            "lastToolError": None,
+            "lastTestFailed": None,
         }
         for block in record["content"]:
             if not isinstance(block, dict):
@@ -650,6 +719,7 @@ def _parse_claude_file(path: Path, profile_id: str) -> dict:
             fact["toolCalls"] += 1
             if call_id in result_errors:
                 fact["resolvedTools"] += 1
+                fact["lastToolError"] = result_errors[call_id]
                 if result_errors[call_id]:
                     fact["toolErrors"] += 1
             if lower_name in _COMMAND_TOOLS:
@@ -657,6 +727,8 @@ def _parse_claude_file(path: Path, profile_id: str) -> dict:
                 command = _command_from_arguments(arguments)
                 if _is_test_command(command):
                     fact["tests"] += 1
+                    if call_id in result_errors:
+                        fact["lastTestFailed"] = result_errors[call_id]
                     if call_id in result_errors and not result_errors[call_id]:
                         fact["testsPassed"] += 1
             if lower_name in _EDIT_TOOLS:
@@ -758,6 +830,7 @@ _TASK_COUNTERS = (
     "outputTokens", "totalTokens", "durationMs", "ttftMs", "toolCalls",
     "toolErrors", "commands", "tests", "testsPassed", "edits", "filesChanged",
     "linesAdded", "linesDeleted", "rollbacks", "compactions",
+    "contextStart", "contextPeak", "contextWindow",
 )
 
 
@@ -787,6 +860,7 @@ def _merge_task(existing: dict | None, incoming: dict) -> dict:
         merged["status"] = "completed"
     elif incoming.get("status") == "aborted" or existing.get("status") == "aborted":
         merged["status"] = "aborted"
+    merged["interrupted"] = bool(existing.get("interrupted") or incoming.get("interrupted"))
     if existing.get("accountAttribution") != "exact" and incoming.get("accountAttribution") == "exact":
         merged["profileId"] = incoming.get("profileId")
         merged["accountAttribution"] = "exact"
@@ -794,6 +868,7 @@ def _merge_task(existing: dict | None, incoming: dict) -> dict:
         for key in (
             "modelId", "modelName", "reasoningEffort", "reasoningEffortName",
             "modelLabel", "filterKey", "provider", "projectId", "day",
+            "endedOnError", "endedOnFailedTest",
         ):
             merged[key] = incoming.get(key, merged.get(key))
     return _finalize_task(merged)
@@ -853,6 +928,24 @@ def _apply_claude_message_facts(
         task["status"] = "incomplete"
         task["completedAtUtc"] = ""
         task["durationMs"] = 0
+        task["contextStart"] = task["contextPeak"] = 0
+        task["endedOnError"] = task["endedOnFailedTest"] = False
+
+    # Messages in time order, so the first call gives the starting context and the last
+    # resolved tool call decides whether the turn ended on an error.
+    ordered = sorted(facts.values(), key=lambda item: str(item[1].get("timestamp") or ""))
+    for task_id, fact in ordered:
+        task = merged.get(task_id)
+        if task is None:
+            continue
+        context = _number(fact.get("context"))
+        if context and not task["contextStart"]:
+            task["contextStart"] = context
+        task["contextPeak"] = max(task["contextPeak"], context)
+        if fact.get("lastToolError") is not None:
+            task["endedOnError"] = bool(fact["lastToolError"])
+        if fact.get("lastTestFailed") is not None:
+            task["endedOnFailedTest"] = bool(fact["lastTestFailed"])
 
     for _message_hash, (task_id, fact) in facts.items():
         task = merged.get(task_id)
@@ -879,6 +972,8 @@ def _apply_claude_message_facts(
         if fact_counts.get(task_id, 0) <= 0:
             del merged[task_id]
             continue
+        if task.get("interrupted"):
+            task["status"] = "aborted"
         weights = model_weights.get(task_id) or {}
         if weights:
             model = max(weights.items(), key=lambda item: item[1])[0]

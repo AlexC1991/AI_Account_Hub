@@ -1,3 +1,84 @@
+# AI Account Hub 1.2.0
+
+Release date: 6 December 2026
+
+This release ships two editions from one shared backend: the Qt app you know
+(portable ZIP) and a new Electron desktop edition (installer). Both read the
+same profiles, history and plan records, so you can switch between them.
+
+## Grok Build Replaces Cursor
+
+- Cursor accounts are now **Grok Build** accounts. Existing profiles keep their
+  id, history and folders; nothing needs relinking.
+- Refresh checks the Grok CLI and Grok Build desktop sign-ins and reads the
+  weekly or monthly allowance from the Grok CLI's `/usage` view, without
+  sending a prompt. The plan name (for example SuperGrok) comes with it.
+- Login, Device login, Logout, CLI and Desktop open Grok Build with the
+  profile's own `GROK_HOME`, so each account keeps its own sign-in.
+- Grok Build links, icon and setup guide replace the Cursor ones.
+
+## Every Provider In Statistics
+
+- Grok Build and Antigravity sessions are read into Statistics in the same
+  shape as Codex and Claude Code: tokens, models, turns, tool calls, edits,
+  tests, cost and context, side by side with the other providers.
+- The account scope lists every provider and account, not only Codex and
+  Claude.
+
+## Behaviour
+
+A new page that answers whether a model actually does the work:
+
+- **Did it do the work?** Problem turns, turns that finished after a failed
+  tool call or test, code changed without tests, work redone in the next turn,
+  and turns you interrupted, per model.
+- **Long context**: the same measures by how full the context was when the turn
+  started (under 25% up to over 75%, and after a compaction), so a model that
+  degrades with long context shows a rising line.
+- **Over time**: week by week or day by day, with newly seen models marked.
+- **Sessions**: each session with six or more turns, first half against second
+  half, to show sessions that wear down.
+
+## Limits And Plans
+
+- A rebuilt **Limits** page: every allowance with what is left, when it resets
+  and how old the reading is; the selected allowance's history, use per day and
+  a pace estimate ("runs out in 30h", "about 70% by reset").
+- **Plans**: record the day each plan started (for example Max 5x, then Pro).
+  Plans a provider reports are recorded on refresh. Each plan period is
+  compared on fresh tokens, turns and edits per active day, days at the limit,
+  and tokens per 1% of the weekly allowance, which shows how much further one
+  plan stretched than another.
+- For Grok, days with and without Grok Build work separate Grok Build from Grok
+  Bot use of the shared allowance (Electron edition).
+
+## Electron Edition
+
+- New Windows installer with the Accounts, Statistics (Overview, Behaviour,
+  Agents, Limits, Models, Sessions, Tasks, Cache & Context, Compare,
+  Community) and tray widget.
+- **Start with Windows** in Customize: the Hub starts in the system tray when
+  you sign in to Windows. Windows keeps the setting, so it is also visible in
+  Task Manager's Startup apps.
+
+## Fixes
+
+- Codex Desktop switching: when two auth files were written in the same clock
+  tick, the newer `last_refresh` now decides which login is kept.
+- Codex runs that edit through `apply_patch` inside `exec` count as edits, and
+  Claude Code interruptions are recorded as interrupted turns.
+
+## Install Or Upgrade
+
+- **Qt edition**: download and extract `AI-Account-Hub-1.2.0-windows-x64.zip`
+  and run `AI-Account-Hub.exe`.
+- **Electron edition**: run `AI-Account-Hub-Electron-1.2.0-Setup.exe`.
+- Existing profiles and history under `%USERPROFILE%\.codex-account-launcher`
+  are reused automatically by both editions.
+
+Neither executable is code-signed, so Windows may show a SmartScreen warning.
+SHA-256 checksums are attached for both downloads.
+
 # AI Account Hub 1.1.2
 
 Release date: 13 August 2026

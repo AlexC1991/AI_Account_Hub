@@ -22,9 +22,15 @@ def _log_path() -> Path:
     configured = os.environ.get("AI_HUB_LAUNCH_LOG", "").strip()
     if configured:
         return Path(configured).expanduser()
-    launcher_root = os.environ.get("AI_HUB_LAUNCHER_ROOT", "").strip()
-    root = Path(launcher_root).expanduser() if launcher_root else Path.home() / ".codex-account-launcher"
-    return root / "logs" / "ai-account-hub.log"
+    try:
+        from ai_account_hub import platform_adapter
+
+        # Windows/AI_HUB_LAUNCHER_ROOT: <root>/logs. Linux: XDG state logs.
+        return platform_adapter.runtime_paths().logs / "ai-account-hub.log"
+    except Exception:
+        launcher_root = os.environ.get("AI_HUB_LAUNCHER_ROOT", "").strip()
+        root = Path(launcher_root).expanduser() if launcher_root else Path.home() / ".codex-account-launcher"
+        return root / "logs" / "ai-account-hub.log"
 
 
 def _record_exception(exc_type, value, tb) -> Path:
@@ -76,19 +82,21 @@ def _smoke_test() -> int:
 
     try:
         import ai_account_hub
-        from ai_account_hub import data
+        from ai_account_hub import data, platform_adapter
         from ai_account_hub.core import hub_core
-        from ai_account_hub.ui import main_window
+        from ai_account_hub.ui import main_window  # noqa: F401 (import check)
 
-        app_root = Path(main_window.__file__).resolve().parents[2]
+        resource = platform_adapter.app_resource
         required = (
             data.ASSETS_DIR / "hub-icon.png",
             data.ASSETS_DIR / "codex-icon.png",
             data.ASSETS_DIR / "claude-icon.png",
             hub_core.HELPER_PATH,
-            app_root / "README.md",
-            app_root / "RELEASE_NOTES.md",
-            app_root / "docs" / "ARCHITECTURE.md",
+            resource("scripts/codex-rate-limit-normalizer.mjs"),
+            resource("README.md"),
+            resource("RELEASE_NOTES.md"),
+            resource("docs/ARCHITECTURE.md"),
+            resource("docs/CLAUDE_ACCOUNT_SETUP.md"),
         )
         missing = [str(path) for path in required if not path.is_file()]
         if missing:

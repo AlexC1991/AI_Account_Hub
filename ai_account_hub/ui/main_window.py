@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import datetime as dt
 import json
 import os
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QTimer
@@ -15,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ai_account_hub import data
 from ai_account_hub import core as L
+from ai_account_hub import platform_adapter
 from ai_account_hub.ui.theme import ThemeManager
 from ai_account_hub.ui.tokens import DEFAULT_THEME, THEMES
 from ai_account_hub.ui.widgets import NetworkLogo, SegmentedSlider, Spinner, TitleBar, make_button, network_icon
@@ -43,7 +46,14 @@ class MainWindow(QWidget):
         self._tray_controller: TrayController | None = None
         self._restore_maximized = False
         self.setObjectName("root")
-        self.setWindowFlag(Qt.FramelessWindowHint, True)
+        self._platform = platform_adapter.current()
+        # Windows keeps the custom frameless chrome. macOS/Linux use native
+        # decorations so snapping, keyboard moves, accessibility and Wayland
+        # interactive moves work; the Hub title row keeps logo + menus only.
+        self._native_frame = self._platform.use_native_window_frame()
+        if not self._native_frame:
+            self.setWindowFlag(Qt.FramelessWindowHint, True)
+        self.setWindowTitle("AI Account Hub")
         self.resize(1280, 820)
         # The Accounts dashboard intentionally keeps all three information
         # columns visible; below this width its calendar stops being useful.
@@ -107,7 +117,12 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.statistics)  # index 1
 
         self.menu_bar = self._build_menu_bar()
-        self.titlebar = TitleBar(self, self.theme.tokens["accent"], self.menu_bar)
+        self.titlebar = TitleBar(
+            self,
+            self.theme.tokens["accent"],
+            self.menu_bar,
+            window_controls=not self._native_frame,
+        )
         root.addWidget(self.titlebar)
         root.addWidget(self._build_header())
         root.addWidget(self.stack, 1)
@@ -139,6 +154,21 @@ class MainWindow(QWidget):
         self._clock = QTimer(self)
         self._clock.timeout.connect(self._tick)
         self._clock.start(1000)
+        self._background_stopped = False
+        # A window that is never closed (scripts, smoke tests, an interpreter
+        # exiting without app.exec()) must still stop its worker threads
+        # before Python tears Qt down, or Qt aborts on a running QThread.
+        window_ref = weakref.ref(self)
+
+        def _stop_at_exit() -> None:
+            window = window_ref()
+            if window is not None:
+                try:
+                    window._stop_background_work()
+                except Exception:
+                    pass
+
+        atexit.register(_stop_at_exit)
 
     def _build_menu_bar(self) -> QMenuBar:
         bar = QMenuBar()
@@ -152,7 +182,7 @@ class MainWindow(QWidget):
         file_menu.addAction("Reload profiles", self._reload)
         file_menu.addAction("Refresh all", self.accounts.refresh_all)
         file_menu.addSeparator()
-        file_menu.addAction("Open profile folder", lambda: os.startfile(str(data.LAUNCHER_ROOT)))
+        file_menu.addAction("Open profile folder", self._open_profile_folder)
         file_menu.addAction("Local data...", self._open_local_data)
         file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
@@ -198,15 +228,19 @@ class MainWindow(QWidget):
 
         help_menu = bar.addMenu("Help")
         self._menus.append(help_menu)
-        help_menu.addAction("Open README", self._open_readme)
+        readme_action = help_menu.addAction("Open README", self._open_readme)
+        # Packaged builds bundle README.md and docs/; hide actions whose file
+        # is missing instead of offering a dead menu entry.
+        readme_action.setVisible(self._platform.app_resource("README.md").is_file())
         setup_menu = help_menu.addMenu("Account setup")
         for label, doc in (
             ("Claude Code", "CLAUDE_ACCOUNT_SETUP.md"),
             ("Codex", "CODEX_ACCOUNT_SETUP.md"),
-            ("Cursor", "CURSOR_ACCOUNT_SETUP.md"),
+            ("Grok Build", "GROK_BUILD_ACCOUNT_SETUP.md"),
             ("Antigravity", "ANTIGRAVITY_ACCOUNT_SETUP.md"),
         ):
-            setup_menu.addAction(label, lambda _c=False, d=doc: self._open_setup_doc(d))
+            action = setup_menu.addAction(label, lambda _c=False, d=doc: self._open_setup_doc(d))
+            action.setVisible(self._platform.app_resource(f"docs/{doc}").is_file())
         help_menu.addSeparator()
         help_menu.addAction("View demo (sample data)", self._open_demo)
         help_menu.addAction("About", self._about)
@@ -398,16 +432,25 @@ class MainWindow(QWidget):
         self.accounts.apply_theme()
         self.statistics.apply_theme()
 
+    def _open_profile_folder(self) -> None:
+        root = Path(data.LAUNCHER_ROOT)
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+        if not self._platform.open_path(root):
+            QMessageBox.information(self, "AI Account Hub", f"Profile folder:\n{root}")
+
     def _open_readme(self) -> None:
-        target = Path(__file__).resolve().parents[2] / "README.md"
+        target = self._platform.app_resource("README.md")
         if target.is_file():
-            os.startfile(str(target))
+            self._platform.open_path(target)
 
     def _open_setup_doc(self, filename: str) -> None:
         """Open a per-provider account-setup guide from docs/ in the OS viewer."""
-        target = Path(__file__).resolve().parents[2] / "docs" / filename
+        target = self._platform.app_resource(f"docs/{filename}")
         if target.is_file():
-            os.startfile(str(target))
+            self._platform.open_path(target)
 
     def _open_demo(self) -> None:
         """Open a second window populated with fake sample accounts and usage
@@ -432,7 +475,7 @@ class MainWindow(QWidget):
         env["AI_HUB_DEMO_START_SECTION"] = "statistics"
         try:
             subprocess.Popen(
-                [sys.executable, "-m", "ai_account_hub"],
+                platform_adapter.self_launch_argv(),
                 env=env,
                 cwd=str(repo_root),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -447,7 +490,7 @@ class MainWindow(QWidget):
         QMessageBox.information(
             self,
             "AI Account Hub",
-            "A native passthrough workspace for Codex, Claude Code, Cursor, and Antigravity.",
+            "A native passthrough workspace for Codex, Claude Code, Grok Build, and Antigravity.",
         )
 
     def _account_action(self, key: str) -> None:
@@ -648,6 +691,21 @@ class MainWindow(QWidget):
                     "Cloudflare staging is currently read-only. Signed installation uploads are not enabled yet.",
                 )
                 return
+            signing_blocker = str(
+                getattr(self.statistics.community_api, "signing_unavailable_reason", "") or ""
+            )
+            if signing_blocker:
+                # Fail closed before consent: no identity is created and the
+                # toggle stays off until secure key storage is available.
+                self._community_control.set_enabled(False)
+                self._sync_community_popover()
+                QMessageBox.information(
+                    self,
+                    "Community sharing",
+                    "Community uploads are unavailable on this computer.\n\n"
+                    f"{signing_blocker}\n\nPublic Community results remain readable.",
+                )
+                return
             payload, error = self._community_payload()
             dialog = CommunityConsentDialog(
                 payload,
@@ -838,12 +896,18 @@ class MainWindow(QWidget):
         if self._community_upload_due():
             self._upload_community("automatic")
 
-    def closeEvent(self, event) -> None:
+    def _stop_background_work(self) -> None:
+        if self._background_stopped:
+            return
+        self._background_stopped = True
         self._clock.stop()
         self.accounts.close_workers()
         self.statistics.close_worker()
         if self._community_worker is not None and self._community_worker.isRunning():
             self._community_worker.wait(12000)
+
+    def closeEvent(self, event) -> None:
+        self._stop_background_work()
         if self._tray_controller is not None:
             self._tray_controller.close()
         super().closeEvent(event)

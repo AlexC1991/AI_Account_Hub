@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shlex
 import shutil
 from pathlib import Path
 
@@ -95,6 +96,7 @@ def online_links_for_profile(profile: dict) -> list[dict]:
 
 
 def browser_command_for_url(profile: dict, url: str) -> str:
+    """Windows custom-browser command line (run by the established shell path)."""
     command = str(profile.get("browserCommand") or "").strip()
     if not command:
         return ""
@@ -102,6 +104,26 @@ def browser_command_for_url(profile: dict, url: str) -> str:
     if "{url}" in command:
         return command.replace("{url}", quoted_url)
     return f"{command} {quoted_url}"
+
+
+def browser_argv_for_url(profile: dict, url: str) -> list[str]:
+    """POSIX custom-browser command as list arguments (no shell interpolation).
+
+    The saved command is tokenised with POSIX quoting rules; the URL is always
+    passed as one separate argument, replacing a ``{url}`` token when present.
+    """
+    command = str(profile.get("browserCommand") or "").strip()
+    if not command:
+        return []
+    try:
+        parts = shlex.split(command)
+    except ValueError:
+        return []
+    if not parts:
+        return []
+    if any("{url}" in part for part in parts):
+        return [part.replace("{url}", url) for part in parts]
+    return [*parts, url]
 
 
 
@@ -224,6 +246,10 @@ def desktop_cookie_source(profile: dict) -> dict | None:
     login, or None. Only Claude Desktop reliably keeps a web session cookie
     (claude.ai sessionKey); Codex/ChatGPT and Antigravity have no local web
     cookie to reuse (CLI auth is an API token / Google SSO, not a web session)."""
+    if not hub_core.PLATFORM.desktop_cookie_seeding_supported():
+        # Keychain/libsecret-protected Chromium cookies need their own security
+        # review; outside Windows the isolated profile asks for one manual login.
+        return None
     if provider_key(profile) == "claude":
         cookies = hub_core.CLAUDE_ROAMING_HOME / "Network" / "Cookies"
         local_state = hub_core.CLAUDE_ROAMING_HOME / "Local State"

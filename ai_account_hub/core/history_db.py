@@ -92,6 +92,15 @@ def init_history_db() -> None:
             create unique index if not exists idx_limit_history_profile_refresh
                 on limit_history(profile_id, refreshed_at_utc, refresh_reason);
             create index if not exists idx_limit_history_profile on limit_history(profile_id);
+
+            create table if not exists plan_changes (
+                profile_id text not null,
+                effective_day text not null,
+                plan text not null,
+                source text not null,
+                recorded_utc text not null,
+                primary key (profile_id, effective_day, source)
+            );
             """
         )
         _ensure_column(connection, "limit_history", "short_label", "text")
@@ -219,6 +228,86 @@ def record_profile_history(profile: dict, refresh_reason: str = "refresh") -> No
                 str(profile.get("lastLimitsError") or profile.get("lastUsageError") or ""),
             ),
         )
+        _record_detected_plan(connection, pid, detected_plan(profile), now)
+        connection.commit()
+    finally:
+        connection.close()
+
+
+_NOT_A_PLAN = ("not reported", "not exposed", "desktop only", "subscription", "api key", "none")
+
+
+def detected_plan(profile: dict) -> str:
+    """The plan tier the provider reported on the last refresh, or "" when it named none."""
+    text = account_plan_label(profile)
+    text = text.split(" (", 1)[0].strip()
+    if not text or any(marker in text.lower() for marker in _NOT_A_PLAN):
+        return ""
+    return text[:40]
+
+
+def _latest_plan(connection: sqlite3.Connection, pid: str) -> str:
+    row = connection.execute(
+        "select plan from plan_changes where profile_id = ? "
+        "order by effective_day desc, case source when 'manual' then 0 else 1 end limit 1",
+        (pid,),
+    ).fetchone()
+    return str(row[0]) if row else ""
+
+
+def _record_detected_plan(connection: sqlite3.Connection, pid: str, plan: str, now: str) -> None:
+    """Start a plan period when the provider reports a plan different from the current one."""
+    if not plan or _latest_plan(connection, pid).lower() == plan.lower():
+        return
+    connection.execute(
+        "insert or replace into plan_changes (profile_id, effective_day, plan, source, recorded_utc) "
+        "values (?, ?, ?, 'detected', ?)",
+        (pid, dt.date.today().isoformat(), plan, now),
+    )
+
+
+def plan_change_entries(profiles: list[dict]) -> list[dict]:
+    """Every saved plan change for these accounts, oldest first."""
+    init_history_db()
+    allowed = {profile_id(profile) for profile in profiles}
+    connection = sqlite3.connect(hub_core.HISTORY_DB_FILE)
+    try:
+        rows = connection.execute(
+            "select profile_id, effective_day, plan, source from plan_changes order by profile_id, effective_day"
+        ).fetchall()
+    finally:
+        connection.close()
+    return [
+        {"profileId": str(pid), "day": str(day), "plan": str(plan), "source": str(source)}
+        for pid, day, plan, source in rows
+        if str(pid) in allowed
+    ]
+
+
+def save_plan_change(pid: str, day: str, plan: str) -> None:
+    """Record, by hand, the plan an account moved to on a day."""
+    dt.date.fromisoformat(day)
+    plan = str(plan or "").strip()[:40]
+    if not plan:
+        raise ValueError("Name the plan.")
+    init_history_db()
+    connection = sqlite3.connect(hub_core.HISTORY_DB_FILE)
+    try:
+        connection.execute(
+            "insert or replace into plan_changes (profile_id, effective_day, plan, source, recorded_utc) "
+            "values (?, ?, ?, 'manual', ?)",
+            (pid, day, plan, iso_utc_now()),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def remove_plan_change(pid: str, day: str) -> None:
+    init_history_db()
+    connection = sqlite3.connect(hub_core.HISTORY_DB_FILE)
+    try:
+        connection.execute("delete from plan_changes where profile_id = ? and effective_day = ?", (pid, day))
         connection.commit()
     finally:
         connection.close()

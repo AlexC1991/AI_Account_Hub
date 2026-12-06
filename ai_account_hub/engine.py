@@ -23,6 +23,8 @@ import threading
 from pathlib import Path
 
 from ai_account_hub import core as L
+from ai_account_hub.providers import grok
+from ai_account_hub import platform_adapter
 
 _logger = logging.getLogger(__name__)
 
@@ -316,44 +318,19 @@ class HubEngine(_ClaudeDesktopMixin):
         return {"ok": False, "provider": "claude", "error": profile["lastLimitsError"]}
 
     def _refresh_cursor(self, profile: dict) -> dict:
-        desktop_status = L.cursor_local_account_status()
-        agent_status = self._cursor_agent_json(["status", "--format", "json"], timeout=20)
-        about = self._cursor_agent_json(["about", "--format", "json"], timeout=20)
-        version = str(about.get("cliVersion") or "") or L.windows_file_version(self.cursor_desktop_path) or self._cursor_cli_version()
-        ready = bool(agent_status.get("isAuthenticated") or desktop_status.get("ready"))
-        profile["lastLimitsRefreshUtc"] = L.iso_utc_now()
-        profile["accountName"] = str(desktop_status.get("name") or "")
-        profile["accountEmail"] = str(agent_status.get("email") or desktop_status.get("email") or "")
-        profile["accountPlan"] = str(about.get("subscriptionTier") or desktop_status.get("plan") or "")
-        profile["accountPlanStatus"] = str(agent_status.get("status") or desktop_status.get("status") or "")
-        profile["accountType"] = str(desktop_status.get("accountType") or "cursor-agent")
-        profile["providerVersion"] = version
-        profile["usageSummary"] = {
-            "providerVersion": version,
-            "desktopPath": self.cursor_desktop_path,
-            "cliPath": self.cursor_cli_path,
-            "agentPath": self.cursor_agent_path,
-            "accountSummary": desktop_status.get("summary") or agent_status.get("message") or "",
-            "membershipType": profile["accountPlan"],
-            "subscriptionStatus": profile["accountPlanStatus"],
-            "cursorAgentStatus": agent_status,
-            "cursorAgentAbout": about,
-        }
-        profile["lastUsageError"] = "Cursor quota is not exposed by Cursor CLI."
-        if not self.cursor_desktop_path and not self.cursor_cli_path and not self.cursor_agent_path:
-            profile["lastLimitsError"] = "Cursor is not installed."
-            return {"ok": False, "provider": "cursor", "error": profile["lastLimitsError"]}
-        if not ready:
-            probe_failed = bool(agent_status.get("error")) or bool(agent_status.get("raw")) or ("exitCode" in agent_status and "isAuthenticated" not in agent_status)
-            profile["lastLimitsError"] = (
-                f"Cursor Agent status check failed: {agent_status.get('error') or agent_status.get('raw') or 'unexpected response'}"
-                if probe_failed else str(agent_status.get("message") or desktop_status.get("summary") or "Cursor login not detected.")
-            )
-            return {"ok": False, "provider": "cursor", "error": profile["lastLimitsError"], "probeFailed": probe_failed}
-        profile["lastLimitsError"] = ""
-        return {"ok": True, "provider": "cursor"}
+        """Grok Build (stored as "cursor"): sign-ins plus the allowance from the Grok CLI's /usage view."""
+        before = profile.get("lastLimitsRefreshUtc")
+        ok, message = grok.refresh(profile)
+        if profile.get("lastLimitsRefreshUtc") == before:
+            profile["lastLimitsRefreshUtc"] = L.iso_utc_now()
+        return {"ok": ok, "provider": "cursor", **({} if ok else {"error": message})}
 
     def _refresh_antigravity(self, profile: dict) -> dict:
+        # The agy CLI is the source of truth, like Codex and Claude Code: `agy usage --json`
+        # gives the allowance and agy's log names the signed-in account. The desktop app's
+        # state database is only read when agy is not installed.
+        if self.antigravity_cli_path:
+            return self._refresh_antigravity_cli(profile)
         status = L.antigravity_local_account_status()
         version = L.windows_file_version(self.antigravity_desktop_path)
         cli_probe = self.antigravity_cli_diagnostics or L.antigravity_cli_diagnostics(self.antigravity_cli_path)
@@ -387,6 +364,56 @@ class HubEngine(_ClaudeDesktopMixin):
         profile["lastLimitsError"] = ""
         return {"ok": True, "provider": "antigravity"}
 
+    def _refresh_antigravity_cli(self, profile: dict) -> dict:
+        cli_probe = self.antigravity_cli_diagnostics or L.antigravity_cli_diagnostics(self.antigravity_cli_path)
+        usage = L.antigravity_cli_usage(self.antigravity_cli_path)
+        profile["lastLimitsRefreshUtc"] = L.iso_utc_now()
+        profile["providerVersion"] = str(cli_probe.get("version") or "")
+        email = L.antigravity_cli_account()
+        if email:
+            profile["accountEmail"] = email
+        profile["accountType"] = "Antigravity CLI"
+        summary = {
+            "source": "agy-cli",
+            "cliPath": self.antigravity_cli_path,
+            "cliState": str(cli_probe.get("state") or ""),
+            "cliLabel": L.antigravity_cli_label(cli_probe),
+            "cliVersion": str(cli_probe.get("version") or ""),
+            "quotaGroups": usage.get("groups") or [],
+        }
+        profile["usageSummary"] = summary
+        if not usage.get("ok"):
+            profile["lastLimitsError"] = str(usage.get("error") or "agy usage returned no allowance.")
+            profile["lastUsageError"] = profile["lastLimitsError"]
+            return {"ok": False, "provider": "antigravity", "error": profile["lastLimitsError"]}
+        buckets = [bucket for group in usage["groups"] for bucket in group["buckets"]]
+        # Several model groups can each have their own allowance: show the one closest to its limit.
+        weekly = [bucket for bucket in buckets if bucket["window"] == "weekly"]
+        short = [bucket for bucket in buckets if bucket["window"] not in {"weekly", "monthly"}]
+        if weekly:
+            worst = max(weekly, key=lambda bucket: bucket["usedPercent"])
+            profile["weeklyLimitUsedPercent"] = str(worst["usedPercent"])
+            profile["weeklyLimitResetUtc"] = worst["resetUtc"]
+            profile["weeklyLimitLabel"] = "Weekly"
+        else:
+            profile["weeklyLimitUsedPercent"] = ""
+            profile["weeklyLimitResetUtc"] = ""
+        if short:
+            worst = max(short, key=lambda bucket: bucket["usedPercent"])
+            profile["shortLimitUsedPercent"] = str(worst["usedPercent"])
+            profile["shortLimitResetUtc"] = worst["resetUtc"]
+            profile["shortLimitLabel"] = worst["window"] or "Short"
+        else:
+            profile["shortLimitUsedPercent"] = ""
+            profile["shortLimitResetUtc"] = ""
+        profile["weeklyResetEstimateUtc"] = ""
+        profile["weeklyResetEstimateSource"] = ""
+        used = [float(profile[key]) for key in ("shortLimitUsedPercent", "weeklyLimitUsedPercent") if profile.get(key) != ""]
+        profile["limitReachedType"] = "Antigravity limit" if used and max(used) >= 100 else ""
+        profile["lastLimitsError"] = ""
+        profile["lastUsageError"] = ""
+        return {"ok": True, "provider": "antigravity"}
+
     # ---------- account actions (ported from the Tk god-class methods) ----------
     # Each returns (ok: bool, message: str). The Qt UI logs the message and, on
     # failure, may show it in a dialog. All heavy lifting reuses legacy helpers.
@@ -401,6 +428,35 @@ class HubEngine(_ClaudeDesktopMixin):
             return True
         except OSError:
             return False
+
+    def _cli(
+        self,
+        title: str,
+        argv: list[str],
+        env: dict[str, str] | None,
+        workspace: Path,
+        windows_script: str,
+    ) -> bool:
+        """Open an interactive provider command in a terminal window.
+
+        Windows keeps its PowerShell console script. macOS/Linux pass the same
+        command as list arguments to a terminal emulator; environment values
+        and paths are never interpolated into shell text.
+        """
+        adapter = platform_adapter.current()
+        if adapter.is_windows:
+            return self._pwsh(title, windows_script, workspace)
+        result = adapter.launch_terminal([str(part) for part in argv], env or {}, workspace, title)
+        if not result.get("ok"):
+            self.last_launch_error = str(result.get("error") or "Terminal launch failed.")
+            _logger.warning("Terminal launch failed: %s", self.last_launch_error)
+        return bool(result.get("ok"))
+
+    def _launch_failed(self, ok: bool, message: str) -> tuple[bool, str]:
+        if ok or platform_adapter.current().is_windows:
+            return ok, message
+        detail = getattr(self, "last_launch_error", "") or "The terminal could not be opened."
+        return False, detail
 
     def _workspace(self, profile: dict) -> Path:
         ws = Path(str(profile.get("workspace") or L.DEFAULT_WORKSPACE))
@@ -425,16 +481,17 @@ class HubEngine(_ClaudeDesktopMixin):
                       f"$env:CLAUDE_CONFIG_DIR = {L.quote_ps(L.claude_profile_home(profile))}\n"
                       f"& {L.quote_ps(self.claude_code_path)} auth login\n"
                       'Write-Host ""\nWrite-Host "Login finished. Use Refresh or Status to verify."\n')
-            return self._pwsh(f"Claude Code login - {name}", script, ws), f"Opened Claude Code login for {name}."
+            return self._launch_failed(self._cli(
+                f"Claude Code login - {name}", [self.claude_code_path, "auth", "login"],
+                {"CLAUDE_CONFIG_DIR": str(L.claude_profile_home(profile))}, ws, script,
+            ), f"Opened Claude Code login for {name}.")
         if provider == "cursor":
-            if self.cursor_agent_path:
-                script = ('Write-Host "Cursor Agent login"\n'
-                          f"& {L.quote_ps(self.cursor_agent_path)} login\n"
-                          'Write-Host ""\nWrite-Host "Login finished. Use Refresh or Status to verify."\n')
-                return self._pwsh(f"Cursor Agent login - {name}", script, ws), f"Opened Cursor Agent login for {name}."
-            self.action_desktop(profile)
-            return True, "Sign in inside Cursor, then Refresh."
+            return grok.launch(profile, "device" if device else "login", self)
         if provider == "antigravity":
+            if self.antigravity_cli_path:
+                # agy has no separate login command: it asks the user to sign in when it starts.
+                ok, _ = self.action_cli(profile)
+                return ok, "Opened the Antigravity CLI. Sign in there, then Refresh." if ok else "agy could not be opened."
             self.action_desktop(profile)
             return True, "Sign in inside Antigravity, then Refresh."
         # codex
@@ -447,18 +504,15 @@ class HubEngine(_ClaudeDesktopMixin):
                   'Write-Host "CODEX_HOME=$env:CODEX_HOME"\n'
                   f"& {L.quote_ps(self.codex_cli_path)} login{device_arg}\n"
                   'Write-Host ""\nWrite-Host "Login finished. Use Refresh or Status to verify."\n')
-        return self._pwsh(f"Codex login - {name}", script, ws), f"Opened login window for {name}."
+        argv = [self.codex_cli_path, "login", *(["--device-auth"] if device else [])]
+        return self._launch_failed(self._cli(
+            f"Codex login - {name}", argv, {"CODEX_HOME": str(codex_home)}, ws, script,
+        ), f"Opened login window for {name}.")
 
     def action_logout(self, profile: dict) -> tuple[bool, str]:
         if L.provider_key(profile) != "cursor":
             return False, f"{L.provider_label(profile)} has no logout action wired up."
-        if not self.cursor_agent_path:
-            return False, "Cursor Agent CLI was not found."
-        ws = self._workspace(profile)
-        script = ('Write-Host "Cursor Agent logout"\n'
-                  f"& {L.quote_ps(self.cursor_agent_path)} logout\n"
-                  'Write-Host ""\nWrite-Host "Logout finished."\n')
-        return self._pwsh(f"Cursor Agent logout - {profile.get('name','Account')}", script, ws), "Opened Cursor logout."
+        return grok.launch(profile, "logout", self)
 
     def action_cli(self, profile: dict) -> tuple[bool, str]:
         provider = L.provider_key(profile)
@@ -475,19 +529,18 @@ class HubEngine(_ClaudeDesktopMixin):
             script = ('Write-Host "Claude Code"\n'
                       f"$env:CLAUDE_CONFIG_DIR = {L.quote_ps(L.claude_profile_home(profile))}\n"
                       f"& {L.quote_ps(self.claude_code_path)}\n")
-            return self._pwsh(f"Claude Code - {name}", script, ws), f"Opened Claude Code CLI for {name}."
+            return self._launch_failed(self._cli(
+                f"Claude Code - {name}", [self.claude_code_path],
+                {"CLAUDE_CONFIG_DIR": str(L.claude_profile_home(profile))}, ws, script,
+            ), f"Opened Claude Code CLI for {name}.")
         if provider == "cursor":
-            if self.cursor_agent_path:
-                script = f'Write-Host "Cursor Agent"\n& {L.quote_ps(self.cursor_agent_path)} --workspace {L.quote_ps(ws)}\n'
-                return self._pwsh(f"Cursor Agent - {name}", script, ws), f"Opened Cursor Agent for {name}."
-            if self.cursor_cli_path:
-                script = f'Write-Host "Cursor"\n& {L.quote_ps(self.cursor_cli_path)} {L.quote_ps(ws)}\n'
-                return self._pwsh(f"Cursor CLI - {name}", script, ws), f"Opened Cursor CLI for {name}."
-            return False, "Cursor Agent and cursor.cmd were not found."
+            return grok.launch(profile, "cli", self)
         if provider == "antigravity":
             if self.antigravity_cli_path and Path(self.antigravity_cli_path).name.lower() != "agy-node.cmd":
                 script = f'Write-Host "Antigravity CLI"\n& {L.quote_ps(self.antigravity_cli_path)}\n'
-                return self._pwsh(f"Antigravity CLI - {name}", script, ws), f"Opened Antigravity CLI for {name}."
+                return self._launch_failed(self._cli(
+                    f"Antigravity CLI - {name}", [self.antigravity_cli_path], None, ws, script,
+                ), f"Opened Antigravity CLI for {name}.")
             if self.antigravity_desktop_path:
                 self.action_desktop(profile)
                 return True, "Antigravity CLI shim unavailable; opened desktop."
@@ -500,25 +553,29 @@ class HubEngine(_ClaudeDesktopMixin):
         script = (f"$env:CODEX_HOME = {L.quote_ps(codex_home)}\n"
                   'Write-Host "CODEX_HOME=$env:CODEX_HOME"\n'
                   f"& {L.quote_ps(self.codex_cli_path)}\n")
-        return self._pwsh(f"Codex CLI - {name}", script, ws), f"Opened CLI for {name}."
+        return self._launch_failed(self._cli(
+            f"Codex CLI - {name}", [self.codex_cli_path], {"CODEX_HOME": str(codex_home)}, ws, script,
+        ), f"Opened CLI for {name}.")
 
     def action_desktop(self, profile: dict) -> tuple[bool, str]:
         import subprocess
         provider = L.provider_key(profile)
         name = profile.get("name", "Account")
-        ws = self._workspace(profile)
         try:
             if provider == "claude":
                 return self.claude_switch_desktop(profile)
             elif provider == "cursor":
-                target = self.cursor_desktop_path or self.cursor_cli_path
-                if not target:
-                    return False, "Cursor desktop/CLI was not found."
-                subprocess.Popen([target, str(ws)], cwd=str(ws))
+                return grok.launch(profile, "desktop", self)
             elif provider == "antigravity":
+                adapter = platform_adapter.current()
                 if not self.antigravity_desktop_path:
-                    return False, "Antigravity.exe was not found."
-                subprocess.Popen([self.antigravity_desktop_path], cwd=str(Path(self.antigravity_desktop_path).parent))
+                    return False, "Antigravity.exe was not found." if adapter.is_windows else "Antigravity desktop was not found."
+                if adapter.is_windows:
+                    subprocess.Popen([self.antigravity_desktop_path], cwd=str(Path(self.antigravity_desktop_path).parent))
+                else:
+                    result = adapter.launch_desktop("antigravity", self.antigravity_desktop_path)
+                    if not result.get("ok"):
+                        return False, f"Could not open Antigravity: {result.get('error')}"
             else:
                 return self.codex_switch_desktop(profile)
         except OSError as error:
@@ -563,14 +620,15 @@ class HubEngine(_ClaudeDesktopMixin):
         return snapshot
 
     @staticmethod
-    def _auth_freshness(snapshot: dict) -> tuple[float, int]:
+    def _auth_freshness(snapshot: dict) -> tuple[float, float, int]:
         refreshed = snapshot.get("lastRefresh")
         modified_ns = int(snapshot.get("modifiedNs") or 0)
         refreshed_at = refreshed.timestamp() if refreshed is not None else 0.0
         # Some older Codex builds wrote locale-formatted ``last_refresh``
         # values.  File mtime is therefore an equal freshness signal, not only
-        # a tie-breaker after a parseable timestamp.
-        return max(refreshed_at, modified_ns / 1_000_000_000), modified_ns
+        # a tie-breaker after a parseable timestamp. When two files were
+        # written in the same clock tick, the later ``last_refresh`` decides.
+        return max(refreshed_at, modified_ns / 1_000_000_000), refreshed_at, modified_ns
 
     @staticmethod
     def _transfer_auth(source: Path, target: Path) -> None:
@@ -856,6 +914,10 @@ Write-Output "Opened installed Codex Desktop package $packageName."
     def _codex_switch_desktop_locked(self, profile: dict) -> tuple[bool, str]:
         if L.provider_key(profile) != "codex":
             return self.action_desktop(profile)
+        if not platform_adapter.desktop_switch_supported("codex"):
+            # No official Codex Desktop exists outside Windows/macOS, and the
+            # auth-transfer flow is only verified against the Windows package.
+            return False, platform_adapter.current().desktop_switch_unavailable_message("codex")
         if not L.has_profile_auth(profile):
             return False, f"No auth.json for {profile.get('name','Account')}. Use Login first."
         try:

@@ -1,92 +1,101 @@
+# AI Account Hub — what does not belong in a version.
+#
+# Rewritten after v1 went up carrying 9,010 files, of which 177 were the
+# project. The rest was a browser profile, a packaged build, an unrelated
+# audit with two third-party repositories cloned inside it, and a dependency
+# tree.
+#
+# What replaced it matters as much as what it says. The previous file was 391
+# individual paths written by the filter screen — every .pyc by name, three
+# of the lock files inside the browser profile, a hundred DLLs from dist/.
+# A list like that is out of date the moment any of those programs runs
+# again, which is exactly how the rest of the profile got published while
+# three files from inside it were being excluded. These are patterns, so they
+# keep working.
+#
+# This folder is a git repository too, so these rules serve both.
+
+# ── A browser / Electron profile, left in the project folder ──────────────
+# The one that leaked. These hold the sites you are signed in to; none of it
+# is the work, and some of it is a live session.
+IndexedDB/
+Local Storage/
+Session Storage/
+Service Worker/
+Network/
+GPUCache/
+Code Cache/
+blob_storage/
+Local State
+Preferences
+
+# ── Another application's settings that happen to sit here ────────────────
+# Claude Desktop's own files. config.json carries an OAuth token cache;
+# claude_desktop_config.json carries account and paired-device identifiers.
+# Neither is part of this project and both change on their own.
+config.json
+claude_desktop_config.json
+buddy-tokens.json
+ant-did
+
+# ── Python ────────────────────────────────────────────────────────────────
 __pycache__/
 *.py[cod]
-*$py.class
+*.egg-info/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.coverage
-htmlcov/
-build/
-dist/
-*.egg-info/
-
-# Virtual environments and local env files.
 .venv/
+.venv-*/
 venv/
 env/
+
+# ── Dependencies and local service state ──────────────────────────────────
+# Rebuilt from the manifests beside them. Also where tools cache their
+# logins: a real Cloudflare account file was found under one of these.
+node_modules/
+.wrangler/
+.terraform/
+
+# ── Build output ──────────────────────────────────────────────────────────
+# 295 MB of packaged application, reproducible from source at any time.
+dist/
+build/
+outputs/
+# Linux tarball/AppImage output of scripts/build-linux.sh.
+release/
+*.AppImage
+
+# ── Not this project ──────────────────────────────────────────────────────
+# A separate audit, with alchemy-effect and effect-smol cloned inside it.
+# 196 MB of somebody else's code. The rest of work/ is kept: qt-qa and the
+# design handoff are about this application.
+work/t3code-audit/
+.repos/
+
+# ── Credentials, wherever they turn up ────────────────────────────────────
+# No `!.env.example` exception here. It looks harmless and is not: CodeRook's
+# matcher honoured the negation from inside work/t3code-audit/, which git
+# refuses to do, and two files from a folder meant to be excluded went up
+# because of it. Nothing in this project needs the exception, so it is gone
+# rather than scoped.
 .env
 .env.*
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+.netrc
+.git-credentials
+id_rsa
+id_ed25519
 
-# OS/editor noise.
+# ── Editor, OS, and archives of the project inside the project ────────────
 .DS_Store
 Thumbs.db
-.vs/
-*.swp
-*.tmp
-*.bak
+*.cbx
 *.log
 
-# Local provider/account state. These may contain auth/session metadata.
-.claude/
-.codex-account-launcher/
-.codex-accounts/
-.ai-account-hub/
-provider-discovery.json
-
-# Claude Desktop state must never be committed if a diagnostic or an old build
-# accidentally targets the repository root. These names are anchored so normal
-# project files in subdirectories are unaffected.
-/config.json
-/claude_desktop_config.json
-/buddy-tokens.json
-/ant-did
-/Local State
-/Preferences
-/DIPS
-/DIPS-wal
-/DIPS-shm
-/Network/
-/Local Storage/
-/IndexedDB/
-/Session Storage/
-/Partitions/
-/WebStorage/
-/SharedStorage/
-/blob_storage/
-/Shared Dictionary/
-
-
-# (The runtime icon cache lives under ~/.codex-account-launcher, already ignored;
-# the bundled provider icons in ai_account_hub/assets/ are tracked on purpose.)
-
-# Local-only, never shipped in the public repo: private notes (local-docs/),
-# research/schemas/probes (work/), and the test suite. Folders stay on the
-# maintainer's machine.
-/local-docs/
-/work/
-/prototypes/
-/tests/
-/conftest.py
-test_*.py
-**/test_*.py
-
-# Parked/disabled subsystem: the native "Coding" passthrough (transports,
-# history readers, coding view, permission bridge). Kept locally for reference
-# but not part of the shipped Command Center/Accounts app. See _disabled/README.md.
-/_disabled/
-
-# Public docs live at docs/*.md; the private notes subdir stays local.
-/docs/private/
-
-# Local design explorations and implementation working notes. Prototypes may
-# contain fake account/model data and are not part of the public application.
-/prototypes/
-/docs/PERSONAL_MODEL_ANALYTICS_PLAN.md
-
-# Cloudflare Worker local state and credentials. The public Worker config keeps
-# only non-secret binding names; authentication stays in Wrangler/GitHub.
-/cloudflare/community-api/.dev.vars
-/cloudflare/community-api/.wrangler/
-/cloudflare/community-api/node_modules/
-/cloudflare/community-api/worker-configuration.d.ts
-/cloudflare/community-api/*.cpuprofile
+# Wrangler local secrets
+.dev.vars

@@ -224,14 +224,24 @@ def make_button(text: str, variant: str = "ghost", *, object_name: str | None = 
 
 
 class TitleBar(QWidget):
-    """Custom 34px frameless title bar with drag-to-move + window buttons."""
+    """Custom 34px title row: logo + menus, plus drag-to-move and window
+    buttons when the window is frameless. With native decorations
+    (``window_controls=False``) the window manager owns move/min/max/close."""
 
-    def __init__(self, window: QWidget, accent: str, menu_bar: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        window: QWidget,
+        accent: str,
+        menu_bar: QWidget | None = None,
+        *,
+        window_controls: bool = True,
+    ) -> None:
         super().__init__()
         self.setObjectName("titlebar")
         self.setFixedHeight(34)
         self._window = window
         self._drag_offset: QPoint | None = None
+        self._window_controls = bool(window_controls)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(12, 0, 0, 0)
@@ -256,6 +266,7 @@ class TitleBar(QWidget):
         ):
             b.clicked.connect(slot)
             row.addWidget(b)
+            b.setVisible(self._window_controls)
 
     def set_accent(self, accent: str) -> None:
         self._set_swatch(accent)
@@ -274,6 +285,9 @@ class TitleBar(QWidget):
 
     # drag-to-move
     def mousePressEvent(self, event) -> None:
+        if not self._window_controls:
+            super().mousePressEvent(event)
+            return
         if event.button() == Qt.LeftButton and not self._window.isMaximized():
             self._drag_offset = event.globalPosition().toPoint() - self._window.frameGeometry().topLeft()
             event.accept()
@@ -287,6 +301,7 @@ class TitleBar(QWidget):
         self._drag_offset = None
 
     def mouseDoubleClickEvent(self, event) -> None:
-        self._toggle_max()
+        if self._window_controls:
+            self._toggle_max()
 
 

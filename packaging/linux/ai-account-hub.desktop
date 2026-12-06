@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=AI Account Hub
+GenericName=AI Account Dashboard
+Comment=Dashboard and passthrough launcher for Codex, Claude Code, Cursor and Antigravity accounts
+Exec=AI-Account-Hub
+Icon=ai-account-hub
+Terminal=false
+Categories=Development;Utility;
+Keywords=Codex;Claude;Cursor;Antigravity;AI;
+StartupNotify=true

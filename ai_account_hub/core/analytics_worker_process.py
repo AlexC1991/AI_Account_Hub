@@ -14,6 +14,7 @@ from pathlib import Path
 import sys
 
 from ai_account_hub.core.benchmark_analytics import build_benchmark_analytics
+from ai_account_hub.providers.statistics import with_provider_work
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,7 +32,8 @@ def main(argv: list[str] | None = None) -> int:
             except OSError:
                 pass
         profiles = json.loads(input_path.read_text(encoding="utf-8"))
-        snapshot = build_benchmark_analytics(list(profiles or []))
+        profiles = list(profiles or [])
+        snapshot = with_provider_work(build_benchmark_analytics(profiles), profiles)
         output_path.write_text(
             json.dumps(snapshot, separators=(",", ":"), ensure_ascii=True),
             encoding="utf-8",

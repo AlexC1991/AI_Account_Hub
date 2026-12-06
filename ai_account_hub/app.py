@@ -15,28 +15,23 @@ from pathlib import Path
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
+from ai_account_hub import platform_adapter
 from ai_account_hub.ui.main_window import MainWindow
 
 
 def _set_windows_app_id() -> None:
-    """Give tray notifications and taskbar grouping a stable application ID."""
+    """Give tray notifications and taskbar grouping a stable application ID.
 
-    if os.name != "nt":
-        return
-    try:
-        import ctypes
+    Kept as a named hook for compatibility; the Windows adapter owns the call
+    and every other adapter treats it as a no-op.
+    """
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "AlexC1991.AIAccountHub"
-        )
-    except Exception:
-        pass
+    platform_adapter.current().before_qapplication()
 
 
 def _instance_name() -> str:
     """Scope the single-instance channel to the Hub's local data root."""
-    configured = os.environ.get("AI_HUB_LAUNCHER_ROOT", "").strip()
-    root = Path(configured).expanduser() if configured else Path.home() / ".codex-account-launcher"
+    root = platform_adapter.runtime_paths().data
     digest = hashlib.sha256(str(root.resolve()).casefold().encode("utf-8")).hexdigest()[:16]
     return f"AIAccountHub-{digest}"
 
@@ -72,13 +67,21 @@ def _claim_single_instance(app: QApplication) -> QLocalServer | None:
 
 
 def main() -> int:
+    adapter = platform_adapter.current()
+    adapter.prepare_process_environment()
     _set_windows_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName("AI Account Hub")
+    adapter.configure_application(app)
+    platform_adapter.configure_file_logging()
     instance_server = _claim_single_instance(app)
     if instance_server is None:
         return 0
+    # Explicit, logged one-time copy of a pre-port ~/.codex-account-launcher
+    # into the platform data root (no-op on Windows and with an override).
+    platform_adapter.migrate_legacy_data()
     window = MainWindow(app)
+    adapter.prepare_main_window(window)
 
     def show_existing_window() -> None:
         while instance_server.hasPendingConnections():
