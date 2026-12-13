@@ -161,6 +161,7 @@ function createTray({icon, demo, openDashboard, openAccount, refresh, readProfil
   }
   return {
     show:() => openPanel(),
+    bounds:() => tray.getBounds(),
     dismiss,update,
     setIcon(image) {
       icon = image;

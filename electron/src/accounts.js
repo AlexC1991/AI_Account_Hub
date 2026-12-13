@@ -730,7 +730,6 @@ export class Accounts {
       if (!result.confirmed || this.working) return;
     }
     this.working = true;
-    const previous = this.hub.data.profiles;
     $('refresh-all').disabled = true;
     this.renderDetail();
     const started = new Date().toISOString();
@@ -743,7 +742,6 @@ export class Accounts {
       const lines = response.results.map((item) => item.message);
       await this.hub.reload({ scan: key === 'refresh' || key === 'use_reset' });
       if (key === 'refresh') this.appendLog(['Refresh complete.']);
-      if (key === 'refresh' && this.hub.preferences.notifications) this.limitAlerts(previous);
       const failed = response.results.some((item) => !item.ok);
       this.hub.notice(failed ? 'A provider reported a problem. See the activity log.' :
         all ? 'Account refresh finished.' : lines[0] || 'Done.', failed);
@@ -783,6 +781,11 @@ export class Accounts {
           }
           if (outcome.done) {
             await this.hub.reload();
+            const account = this.hub.data.profiles.find((row) => row.id === id);
+            window.hub.notify({key:'desktop-login:' + id, title:'Claude Desktop signed in', kind:'success',
+              message:outcome.message || 'The Desktop sign-in was captured for this account.',
+              accountName:account?.name, provider:'claude', providerLabel:'Claude Code', profileId:id,
+              valueText:'Linked', meta:'Ready to use'});
             return;
           }
         } catch (error) {
@@ -813,27 +816,6 @@ export class Accounts {
         meter('Weekly usage left',left(first.weeklyLimitUsedPercent)) + launch);
     }
     this.hub.notice(first ? 'Best next account: ' + first.name : 'No ready accounts with saved readings.');
-  }
-
-  limitAlerts(previous) {
-    const {notificationThreshold,notificationLimitReached,notificationAccountReady} = this.hub.preferences;
-    for (const row of this.hub.data.profiles.filter((item) => !item.hidden)) {
-      const old = previous.find((item) => item.id === row.id);
-      if (!old) continue;
-      if (notificationAccountReady && old.state === 'not_ready' && row.state === 'ready') {
-        window.hub.notify({message:row.name + ' is ready again.'});
-      }
-      if (!row.active) continue;
-      for (const [key,windowName] of [['shortLimitUsedPercent','session'],['weeklyLimitUsedPercent','weekly']]) {
-        const before = left(old[key]), after = left(row[key]);
-        if (before === null || after === null) continue;
-        if (notificationLimitReached && after === 0 && before > 0) {
-          window.hub.notify({message:row.name + ' reached its ' + windowName + ' limit.'});
-        } else if (after > 0 && before > notificationThreshold && after <= notificationThreshold) {
-          window.hub.notify({message:row.name + ' has ' + Math.round(after) + '% of its ' + windowName + ' limit left.'});
-        }
-      }
-    }
   }
 
   showDialog(title, body) {

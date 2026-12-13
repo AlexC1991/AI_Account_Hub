@@ -153,10 +153,28 @@
     <div class="toolbar sharing-settings"><button type="button" id="customize-tray">Best Next widget settings</button></div>
     <details class="sharing-settings" id="notification-settings">
       <summary>Notifications</summary>
-      <label class="check"><input type="checkbox" id="pref-notifications"> Enable desktop notifications</label>
-      <label>Warn when the active account has <select id="pref-threshold"><option value="5">5% left</option><option value="10">10% left</option><option value="15">15% left</option><option value="20">20% left</option><option value="25">25% left</option></select></label>
-      <label class="check"><input type="checkbox" id="pref-limit-reached"> The active account reaches a limit</label>
-      <label class="check"><input type="checkbox" id="pref-account-ready"> An account becomes ready</label>
+      <p class="caption">Warnings follow the account currently in use. Reset notifications apply to every account.</p>
+      <label class="check"><input type="checkbox" id="pref-notifications"> Enable Signal Rail notifications</label>
+      <label>Warn when usage reaches <select id="pref-threshold" data-notification><option value="5">5% left</option><option value="10">10% left</option><option value="15">15% left</option><option value="20">20% left</option><option value="25">25% left</option></select></label>
+      <label class="check"><input type="checkbox" id="pref-account-ready" data-notification> Notify when an account resets or becomes ready</label>
+      <label class="check"><input type="checkbox" id="pref-limit-reached" data-notification> Notify when the active account reaches a limit</label>
+      <label class="check"><input type="checkbox" id="pref-reset-timers" data-notification> Notify at the moment a limit is due to reset</label>
+      <label class="check"><input type="checkbox" id="pref-reset-heads-up" data-notification> Also warn 10 minutes before a reset</label>
+      <label class="check"><input type="checkbox" id="pref-problems" data-notification> Sign-in, refresh and Community sharing problems</label>
+      <label class="check"><input type="checkbox" id="pref-update-notices" data-notification> App updates</label>
+      <label class="check"><input type="checkbox" id="pref-quiet" data-notification> Quiet hours from <select id="pref-quiet-start" data-notification aria-label="Quiet hours start"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select> to <select id="pref-quiet-end" data-notification aria-label="Quiet hours end"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></label>
+      <fieldset class="notification-providers"><legend class="caption">Notify about these providers</legend><div class="notification-grid" id="pref-providers"></div></fieldset>
+      <div class="toolbar"><button type="button" id="notification-test">Send test</button><button type="button" id="notification-defaults">Reset defaults</button></div>
+      <h3 class="section-gap">Recent notifications</h3>
+      <ul class="notification-history" id="notification-history"></ul>
+      <div class="toolbar"><button type="button" id="notification-clear">Clear history</button></div>
+    </details>
+    <details class="sharing-settings" id="update-settings">
+      <summary>Updates</summary>
+      <p class="caption" id="update-version"></p>
+      <label class="check"><input type="checkbox" id="pref-auto-update"> Download and install updates automatically</label>
+      <p class="caption" id="update-status" role="status"></p>
+      <div class="toolbar"><button type="button" id="update-check">Check for updates</button><button type="button" id="update-download" hidden>Download update</button><button type="button" class="primary" id="update-install" hidden>Restart and install</button></div>
     </details>
     <section class="sharing-settings" aria-labelledby="sharing-heading">
       <h3 id="sharing-heading">Community contribution</h3>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Notification, dialog, ipcMain, nativeImage, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeImage, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -6,6 +6,9 @@ const { pathToFileURL } = require('node:url');
 const { createTray } = require('./tray.cjs');
 const { normalizeWidget } = require('./tray-model.cjs');
 const { resolveAppearance } = require('./appearance.cjs');
+const { createNotificationCenter } = require('./notification-center.cjs');
+const { DEFAULTS: notificationDefaults, normalizeSettings: normalizeNotifications } = require('./notify-model.cjs');
+const { createUpdater } = require('./updates.cjs');
 
 const index = path.join(__dirname, 'index.html');
 const icon = path.join(__dirname, 'assets', 'hub-icon.png');
@@ -28,6 +31,8 @@ const links = {
 };
 let window;
 let tray;
+let notifications;
+let updater;
 let pending = Promise.resolve();
 let analyticsPending = Promise.resolve();
 let sessionsPending = Promise.resolve();
@@ -39,8 +44,8 @@ let quitting = false;
 let communityPreview = null;
 let automaticSharing = false;
 let preferences = {
-  theme: 'hub', palette: 'hub', calendar: 'month', autoRefresh: false, closeToTray: true, minimizeToTray: true, notifications: false,
-  notificationThreshold: 15, notificationLimitReached: true, notificationAccountReady: true,
+  theme: 'hub', palette: 'hub', calendar: 'month', autoRefresh: false, closeToTray: true, minimizeToTray: true,
+  ...notificationDefaults, notificationsVersion: 1,
   communitySharing: false, communityLastDay: '', communityConsentVersion: 0
 };
 
@@ -59,7 +64,7 @@ function setStartWithWindows(enabled) {
 }
 
 function preferenceSnapshot() {
-  return {...preferences,trayWidget:normalizeWidget({...legacyWidget,...preferences.trayWidget}),
+  return {...preferences,...normalizeNotifications(preferences),appVersion:app.getVersion(),updateStatus:updater?.status(),trayWidget:normalizeWidget({...legacyWidget,...preferences.trayWidget}),
     startWithWindows:startsWithWindows(),startWithWindowsAvailable:process.platform === 'win32' && app.isPackaged && !demo};
 }
 
@@ -203,9 +208,46 @@ async function submitDaily() {
       if (result.ok && result.data?.accepted !== false) {
         preferences.communityLastDay = localDay();
         await storePreferences();
+      } else if (normalizeNotifications(preferences).notificationProblems) {
+        notifications?.deliver({key:'community-' + localDay(), title:'Community contribution not sent', kind:'warning',
+          message:String(result.error || 'The Community service did not accept today\'s aggregate.').slice(0,160),
+          valueText:'Retry', meta:'Tries again later'});
       }
     } finally { finishWrite(); }
   } finally { automaticSharing = false; }
+}
+
+/** A Signal Rail card or native toast was clicked. */
+function activateNotification(item) {
+  const action = item?.action || {type:'open'};
+  if (action.type === 'install-update') return updater?.install();
+  if (action.type === 'download-update') {
+    updater?.download();
+    return;
+  }
+  openWindow();
+  if (action.type === 'account' && action.id) send('notification-account', String(action.id));
+}
+
+function notificationTheme() {
+  return {appearance, preferences:{theme:preferences.theme, palette:preferences.palette}};
+}
+
+function startNotifications() {
+  notifications = createNotificationCenter({
+    userData:app.getPath('userData'), icon, demo,
+    anchor:() => tray?.bounds(),
+    theme:notificationTheme,
+    settings:() => preferences,
+    onActivate:activateNotification,
+    onHistory:() => window?.webContents.send('notification-history-changed'),
+    refreshAccount:(id) => send('notification-refresh', id)
+  });
+  updater = createUpdater({demo, settings:() => normalizeNotifications(preferences),
+    notify:(item, manual) => {
+      if (manual || normalizeNotifications(preferences).notificationUpdates) notifications.deliver(item, {force:manual});
+    },
+    onStatus:(status) => window?.webContents.send('update-status', status)});
 }
 
 function openWindow() {
@@ -270,6 +312,12 @@ function handle(name, callback) {
     try { return await callback(argument); }
     catch (error) { return { ok: false, error: error.message }; }
   });
+}
+
+function refreshProblem(message) {
+  if (!normalizeNotifications(preferences).notificationProblems) return;
+  notifications?.deliver({key:'refresh-failed', title:'Account refresh failed', kind:'warning',
+    message:String(message || 'The provider bridge did not answer.').slice(0,160), valueText:'Error', meta:'Open the activity log'});
 }
 
 function wire() {
@@ -338,8 +386,14 @@ function wire() {
         legacyWidget = response.data.trayWidget;
         refreshIcon();
         tray?.update({profiles:response.data.profiles,appearance,preferences,widget:preferenceSnapshot().trayWidget});
+        notifications?.setTheme();
+        notifications?.observe(response.data.profiles);
       }
+      if (refreshing && !response.ok && !window?.isVisible()) refreshProblem(response.error);
       return response;
+    } catch (error) {
+      if (refreshing && !window?.isVisible()) refreshProblem(error.message);
+      throw error;
     }
     finally {
       if (mutable) finishWrite();
@@ -378,30 +432,50 @@ function wire() {
     for (const key of ['accountDescending','showHiddenProfiles']) {
       if (typeof change?.[key] === 'boolean') preferences[key] = change[key];
     }
-    for (const key of ['autoRefresh', 'closeToTray', 'minimizeToTray', 'notifications', 'notificationLimitReached', 'notificationAccountReady']) {
+    for (const key of ['autoRefresh', 'closeToTray', 'minimizeToTray']) {
       if (typeof change?.[key] === 'boolean') preferences[key] = change[key];
     }
+    if (change?.notificationDefaults === true) Object.assign(preferences, notificationDefaults);
+    const notificationChange = Object.fromEntries(Object.keys(notificationDefaults)
+      .filter((key) => change && Object.hasOwn(change, key)).map((key) => [key, change[key]]));
+    if (Object.keys(notificationChange).length) {
+      Object.assign(preferences, normalizeNotifications({...normalizeNotifications(preferences), ...notificationChange}));
+    }
+    notifications?.applySettings(preferences);
     if (change?.trayWidget && typeof change.trayWidget === 'object') preferences.trayWidget = normalizeWidget(change.trayWidget);
     if (typeof change?.startWithWindows === 'boolean' && !demo) setStartWithWindows(change.startWithWindows);
     await storePreferences();
     refreshIcon();
     const snapshot = preferenceSnapshot();
     tray?.update({preferences,widget:snapshot.trayWidget});
+    notifications?.setTheme();
     return { ok: true, data: snapshot };
   });
   handle('reveal-window', () => { openWindow(); return {ok:true}; });
   handle('tray-action-complete', () => { tray?.update({busy:false,refreshing:false}); return {ok:true}; });
   handle('notify', async (request) => {
-    if (preferences.notifications && !demo && Notification.isSupported()) {
-      const notification = new Notification({
-        title: 'AI Account Hub',
-        body: String(request?.message || '').slice(0,220),
-        icon
-      });
-      notification.on('click',openWindow);
-      notification.show();
-    }
+    if (request?.test === true) return { ok:true, shown:notifications?.test() ?? false };
+    const kind = ['info','success','warning','danger'].includes(request?.kind) ? request.kind : 'info';
+    const text = (value, size) => String(value ?? '').slice(0, size);
+    notifications?.deliver({
+      key:text(request?.key, 120) || undefined, title:text(request?.title, 80) || 'AI Account Hub', kind,
+      message:text(request?.message, 220), accountName:text(request?.accountName, 80) || 'AI Account Hub',
+      provider:text(request?.provider, 20), providerLabel:text(request?.providerLabel, 40) || 'AI Account Hub',
+      valueText:text(request?.valueText, 12), meta:text(request?.meta, 40),
+      percentLeft:Number.isFinite(request?.percentLeft) ? request.percentLeft : null,
+      action:request?.profileId ? {type:'account', id:text(request.profileId, 200)} : {type:'open'}
+    });
     return { ok:true };
+  });
+  handle('notification-history', async (request) => {
+    if (request === 'clear') notifications?.clearHistory();
+    return { ok:true, data:notifications?.history() || [] };
+  });
+  handle('updates', async (request) => {
+    if (request === 'check') await updater?.check(true);
+    if (request === 'install') updater?.install();
+    if (request === 'download') await updater?.download();
+    return { ok:true, data:updater?.status() };
   });
   handle('export', async (request) => {
     if (!['csv', 'png'].includes(request?.type)) throw new Error('Unsupported export format.');
@@ -435,6 +509,11 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     try {
       const raw = JSON.parse(await fs.readFile(path.join(app.getPath('userData'), 'preferences.json'), 'utf8'));
+      // Earlier Electron builds shipped with notifications off; the Python app has them on.
+      if (raw.notificationsVersion !== 1) {
+        delete raw.notifications;
+        raw.notificationsVersion = 1;
+      }
       preferences = { ...preferences, ...raw };
     } catch {}
     wire();
@@ -445,13 +524,18 @@ if (!app.requestSingleInstanceLock()) {
         tray = createTray({icon:currentIcon || nativeImage.createFromPath(icon),demo,
           openDashboard:openWindow,quit:() => app.quit(),refresh:() => send('tray-refresh'),
           openAccount:(id) => send('tray-desktop',id),openSettings:send,
-          readProfiles:() => runBackend({command:'tray-status'}),
+          readProfiles:async () => {
+            const result = await runBackend({command:'tray-status'});
+            if (result.ok) notifications?.observe(result.data);
+            return result;
+          },
           setAutoRefresh:(checked) => send(checked ? 'tray-auto-on' : 'tray-auto-off')});
         tray.update({preferences,widget:preferenceSnapshot().trayWidget});
       } catch (error) {
         console.error('The notification area could not be opened.',error);
       }
     }
+    startNotifications();
     openWindow();
     if (!demo) {
       const checkSharing = () => submitDaily().catch(() => {});
