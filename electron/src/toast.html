@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" class="toast-document">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'">
+  <title>AI Account Hub notification</title>
+  <link rel="stylesheet" href="hub.css">
+  <script defer src="generated/toast.js"></script>
+</head>
+<body class="toast-body">
+  <article id="toast" class="toast-card" role="status" aria-live="polite">
+    <span class="toast-tone" aria-hidden="true"></span>
+    <div class="toast-content">
+      <div class="toast-top">
+        <span id="toast-avatar" class="toast-avatar" aria-hidden="true"></span>
+        <div class="toast-copy">
+          <strong id="toast-title" class="toast-title"></strong>
+          <span id="toast-account" class="toast-account"></span>
+          <span id="toast-message" class="toast-message"></span>
+        </div>
+        <div class="toast-metric">
+          <button id="toast-close" class="toast-close" type="button" title="Dismiss notification" aria-label="Dismiss notification">×</button>
+          <span id="toast-value" class="toast-value"></span>
+          <span id="toast-meta" class="toast-meta"></span>
+        </div>
+      </div>
+      <div id="toast-progress" class="toast-progress" aria-hidden="true"><span></span></div>
+    </div>
+  </article>
+</body>
+</html>

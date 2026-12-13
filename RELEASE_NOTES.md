@@ -1,3 +1,49 @@
+# AI Account Hub 1.3.0
+
+Release date: 13 December 2026
+
+This release brings the installed (Electron) app's notifications up to the
+Python app's Signal Rail, adds new kinds of notification, and lets the installed
+app update itself.
+
+## Signal Rail Notifications In The Installed App
+
+- Notifications are Hub-styled Signal Rail cards instead of plain Windows
+  toasts: provider icon, account and provider, the percentage left, a reset or
+  ready countdown and a progress bar, in your theme and palette.
+- Cards stack beside the tray (up to three), pause while the pointer is over
+  them, never take keyboard focus, and open that account when clicked.
+- The rules now match the Python app: resets are spotted from a jump in usage
+  left, a low warning does not repeat until the account recovers, both windows
+  low makes one "Account nearly exhausted" card, and limit reached shows when
+  the account is ready again.
+- The Claude Desktop account in use now gets low-usage and limit warnings.
+- Warnings are checked whenever accounts are read, not only after Refresh, so
+  switching into an account that is already low warns at once.
+- Notifications are on by default, as in the Python app. Settings gained
+  Send test and Reset defaults.
+
+## New Notifications
+
+- A card at the moment a 5-hour or weekly limit is due to reset, followed by a
+  refresh of that account to confirm it, with an optional warning 10 minutes
+  before.
+- Limit reached names the best next account and opens it when clicked.
+- Sign-in needed, account refresh problems, background refresh failures and
+  Community sharing that was not sent.
+- Claude Desktop sign-in captured.
+- Quiet hours, a choice of providers to hear about, and a list of recent
+  notifications in Customize.
+
+## Automatic Updates
+
+- The installed app checks for new releases on CodeRook a minute after start
+  and every six hours, downloads them in the background and offers
+  Restart and install. Customize has an Updates section with Check for updates
+  and a switch for automatic downloads.
+- Version 1.2.0 cannot update itself: install 1.3.0 once by hand, and later
+  versions arrive on their own.
+
 # AI Account Hub 1.2.0
 
 Release date: 6 December 2026

@@ -1,0 +1,350 @@
+// Account-limit notification rules. A port of the Python AccountNotificationMonitor
+// (ai_account_hub/ui/account_notifications.py) plus the Electron-only events:
+// scheduled reset reminders, sign-in and refresh problems, and the best next account.
+const { capacity } = require('./tray-model.cjs');
+
+const THRESHOLDS = [5, 10, 15, 20, 25];
+const RESET_INCREASE = 25;
+const RECOVERY_HYSTERESIS = 5;
+// A reset announced by its timer suppresses the matching "ready again" event for this long.
+const RESET_ANNOUNCED_MS = 6 * 3600_000;
+const HEADS_UP_MS = 10 * 60_000;
+const MAX_SCHEDULE_MS = 8 * 24 * 3600_000;
+
+const PROVIDERS = {
+  codex:'OpenAI Codex', claude:'Claude Code', antigravity:'Antigravity', grok:'Grok Build', grokbot:'Grok Bot'
+};
+
+const DEFAULTS = {
+  notifications:true,
+  notificationThreshold:15,
+  notificationAccountReady:true,
+  notificationLimitReached:true,
+  notificationResetTimers:true,
+  notificationResetHeadsUp:false,
+  notificationProblems:true,
+  notificationUpdates:true,
+  autoUpdate:true,
+  notificationQuietHours:false,
+  notificationQuietStart:22,
+  notificationQuietEnd:7,
+  notificationMutedProviders:[]
+};
+const BOOLEAN_KEYS = Object.keys(DEFAULTS).filter((key) => typeof DEFAULTS[key] === 'boolean');
+
+function settingBool(value, fallback) {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') {
+    const text = value.trim().toLowerCase();
+    if (['1','true','yes','on'].includes(text)) return true;
+    if (['0','false','no','off'].includes(text)) return false;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return Boolean(value);
+  return fallback;
+}
+
+function hour(value, fallback) {
+  const number = Number(value);
+  return Number.isInteger(number) && number >= 0 && number <= 23 ? number : fallback;
+}
+
+function normalizeSettings(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  const settings = {...DEFAULTS};
+  for (const key of BOOLEAN_KEYS) settings[key] = settingBool(source[key], DEFAULTS[key]);
+  const requested = Number(source.notificationThreshold);
+  settings.notificationThreshold = Number.isFinite(requested) ?
+    THRESHOLDS.reduce((best, value) => Math.abs(value - requested) < Math.abs(best - requested) ? value : best) :
+    DEFAULTS.notificationThreshold;
+  settings.notificationQuietStart = hour(source.notificationQuietStart, DEFAULTS.notificationQuietStart);
+  settings.notificationQuietEnd = hour(source.notificationQuietEnd, DEFAULTS.notificationQuietEnd);
+  settings.notificationMutedProviders = Array.isArray(source.notificationMutedProviders) ?
+    [...new Set(source.notificationMutedProviders.filter((key) => Object.hasOwn(PROVIDERS, key)))] : [];
+  return settings;
+}
+
+function inQuietHours(settings, date = new Date()) {
+  if (!settings.notificationQuietHours) return false;
+  const {notificationQuietStart:start, notificationQuietEnd:end} = settings;
+  if (start === end) return false;
+  const now = date.getHours();
+  return start < end ? now >= start && now < end : now >= start || now < end;
+}
+
+/** "2h 14m", "3d 4h" or "" for a time that has passed. */
+function untilText(target, now = Date.now()) {
+  const time = typeof target === 'number' ? target : Date.parse(target || '');
+  if (!Number.isFinite(time)) return '';
+  const minutes = Math.round((time - now) / 60_000);
+  if (minutes <= 0) return '';
+  if (minutes < 60) return minutes + 'm';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return hours + 'h ' + (minutes % 60) + 'm';
+  return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h';
+}
+
+/** The bridge sends ready countdowns as "H:MM:SS"; anything else is shown as it is. */
+function countdownText(raw) {
+  const text = String(raw ?? '').trim();
+  const clock = /^(\d+):(\d{2}):\d{2}$/.exec(text);
+  if (clock) {
+    const hours = Number(clock[1]), minutes = Number(clock[2]);
+    if (!hours && !minutes) return '';
+    return hours ? hours + 'h ' + minutes + 'm' : minutes + 'm';
+  }
+  return ['', '-', '—', 'now'].includes(text) ? '' : text;
+}
+
+function isoTime(value) {
+  const time = Date.parse(value || '');
+  return Number.isFinite(time) ? time : null;
+}
+
+function snapshot(row) {
+  const {weekly, session} = capacity(row);
+  return {
+    id:String(row.id),
+    name:String(row.name || 'Account'),
+    provider:Object.hasOwn(PROVIDERS, row.provider) ? row.provider : '',
+    providerLabel:PROVIDERS[row.provider] || 'AI Account Hub',
+    state:String(row.state || 'idle'),
+    hidden:Boolean(row.hidden),
+    weekly, session,
+    weeklyReset:isoTime(row.weeklyLimitResetUtc) ?? isoTime(row.weeklyResetEstimateUtc),
+    weeklyEstimated:!isoTime(row.weeklyLimitResetUtc) && Boolean(isoTime(row.weeklyResetEstimateUtc)),
+    sessionReset:isoTime(row.shortLimitResetUtc),
+    cooldown:isoTime(row.cooldownUntilUtc),
+    readyCountdown:countdownText(row.countdown),
+    error:String(row.lastLimitsError || row.lastUsageError || '').trim()
+  };
+}
+
+function base(now, extra) {
+  return {
+    profileId:now.id, provider:now.provider, providerLabel:now.providerLabel, accountName:now.name,
+    valueText:'', percentLeft:null, meta:'', action:{type:'account', id:now.id}, ...extra
+  };
+}
+
+/** The best ready account other than `exclude`, by the lower of its two windows. */
+function bestNext(snapshots, exclude) {
+  let best = null;
+  for (const item of snapshots.values()) {
+    if (item.id === exclude || item.hidden || item.state !== 'ready') continue;
+    const known = [item.weekly, item.session].filter((value) => value !== null);
+    const usable = known.length ? Math.min(...known) : -1;
+    if (usable <= 0 && known.length) continue;
+    if (!best || usable > best.usable) best = {item, usable};
+  }
+  return best;
+}
+
+class NotificationMonitor {
+  constructor(settings) {
+    this.settings = normalizeSettings(settings);
+    this.snapshots = new Map();
+    this.activeIds = new Set();
+    this.lowLatches = new Set();
+    this.announcedResets = new Map();
+    this.initialized = false;
+  }
+
+  applySettings(settings) {
+    const previous = this.settings.notificationThreshold;
+    this.settings = normalizeSettings(settings);
+    if (this.settings.notificationThreshold !== previous) this.lowLatches.clear();
+  }
+
+  /** Called when a reset timer has told the user, so the refresh that confirms it stays quiet. */
+  markReset(id, now = Date.now()) {
+    this.announcedResets.set(String(id), now);
+  }
+
+  recentlyAnnounced(id, now) {
+    const at = this.announcedResets.get(id);
+    if (at === undefined) return false;
+    if (now - at < RESET_ANNOUNCED_MS) return true;
+    this.announcedResets.delete(id);
+    return false;
+  }
+
+  evaluate(profiles, activeIds, now = Date.now()) {
+    const active = new Set([...(activeIds || [])].map(String).filter(Boolean));
+    const current = new Map();
+    for (const row of profiles || []) {
+      if (row && typeof row === 'object' && row.id) current.set(String(row.id), snapshot(row));
+    }
+    const threshold = this.settings.notificationThreshold;
+    if (!this.initialized) {
+      this.snapshots = current;
+      this.activeIds = active;
+      for (const id of active) {
+        const item = current.get(id);
+        if (!item) continue;
+        for (const [label, value] of [['weekly', item.weekly], ['session', item.session]]) {
+          if (value !== null && value <= threshold) this.lowLatches.add(id + ':' + label);
+        }
+      }
+      this.initialized = true;
+      return [];
+    }
+    const events = [];
+    if (this.settings.notifications) {
+      for (const [id, item] of current) {
+        const before = this.snapshots.get(id);
+        if (before && !item.hidden) events.push(...this.accountEvents(id, before, item, active, threshold, current, now));
+      }
+    }
+    this.snapshots = current;
+    this.activeIds = active;
+    return events;
+  }
+
+  accountEvents(id, before, now, activeIds, threshold, all, clock) {
+    const events = [];
+    const active = activeIds.has(id);
+    const newlyActive = active && !this.activeIds.has(id);
+    const settings = this.settings;
+
+    // A reset is inferred from a large rise in percentage left, as in the Python app.
+    const resetParts = [], resetValues = [];
+    if (didReset(before.session, now.session, threshold)) {
+      resetParts.push('5-hour usage is back to ' + Math.round(now.session) + '% left');
+      resetValues.push(now.session);
+    }
+    if (didReset(before.weekly, now.weekly, threshold)) {
+      resetParts.push('weekly usage is back to ' + Math.round(now.weekly) + '% left');
+      resetValues.push(now.weekly);
+    }
+    const becameReady = ['not_ready', 'checking'].includes(before.state) && now.state === 'ready';
+    if (settings.notificationAccountReady && (resetParts.length || becameReady) && !this.recentlyAnnounced(id, clock)) {
+      const percent = resetValues.length ? Math.max(...resetValues) : null;
+      events.push(base(now, {
+        key:'ready:' + id, kind:'success', title:'Account ready again',
+        message:resetParts.length ? capitalize(resetParts.join('; ')) + '.' : 'This account is ready to use again.',
+        valueText:percent !== null ? Math.round(percent) + '%' : 'Ready',
+        percentLeft:percent ?? 100, meta:'Ready to use'
+      }));
+    }
+
+    const reachedLimit = active && before.state === 'ready' && now.state === 'not_ready';
+    if (reachedLimit && settings.notificationLimitReached) {
+      const next = bestNext(all, id);
+      events.push(base(now, {
+        key:'limit:' + id, kind:'danger', title:'Active account limit reached',
+        message:next ? 'Best next: ' + next.item.name + (next.usable >= 0 ? ' · ' + Math.round(next.usable) + '% left' : '') + '.' :
+          'This account is no longer ready. Choose another account.',
+        valueText:'0%', percentLeft:0,
+        meta:now.readyCountdown ? 'Ready in ' + now.readyCountdown : 'Switch account',
+        action:{type:'account', id:next ? next.item.id : id}
+      }));
+      this.lowLatches.add(id + ':weekly');
+      this.lowLatches.add(id + ':session');
+    } else if (active && now.state === 'ready') {
+      const low = [];
+      for (const [label, caption, previous, value, reset] of [
+        ['session', '5-hour', before.session, now.session, now.sessionReset],
+        ['weekly', 'weekly', before.weekly, now.weekly, now.weeklyReset]
+      ]) {
+        const key = id + ':' + label;
+        if (value !== null && value > threshold + RECOVERY_HYSTERESIS) this.lowLatches.delete(key);
+        const crossed = previous !== null && value !== null && previous > threshold && value <= threshold;
+        if (value !== null && value <= threshold && !this.lowLatches.has(key) && (crossed || newlyActive)) {
+          low.push({label, caption, value, reset});
+          this.lowLatches.add(key);
+        }
+      }
+      if (low.length) {
+        const worst = low.reduce((a, b) => b.value < a.value ? b : a);
+        const percent = Math.round(worst.value);
+        const [title, message] = low.length > 1 ?
+          ['Account nearly exhausted', 'Both usage windows are below the warning threshold.'] :
+          worst.label === 'weekly' ? ['Weekly usage running low', percent + '% remains in this weekly window.'] :
+            ['5-hour limit running low', percent + '% remains in the active session.'];
+        const resetIn = untilText(worst.reset, clock);
+        events.push(base(now, {
+          key:'low:' + id + ':' + low.map((item) => item.label).join(','), kind:'warning', title, message,
+          valueText:percent + '%', percentLeft:worst.value,
+          meta:resetIn ? 'Resets in ' + resetIn : 'Usage running low'
+        }));
+      }
+    }
+
+    if (settings.notificationProblems && now.state !== before.state) {
+      if (now.state === 'login') {
+        events.push(base(now, {
+          key:'login:' + id, kind:'danger', title:'Sign-in needed',
+          message:'This account was signed out. Sign in again to keep tracking it.',
+          valueText:'Sign in', meta:'Open account'
+        }));
+      } else if (now.state === 'error') {
+        events.push(base(now, {
+          key:'error:' + id, kind:'warning', title:'Account refresh problem',
+          message:now.error || 'The provider reported a problem reading this account.',
+          valueText:'Error', meta:'See activity log'
+        }));
+      }
+    }
+    return events;
+  }
+}
+
+function didReset(before, after, threshold) {
+  if (before === null || after === null) return false;
+  return before <= Math.max(threshold, 20) && after - before >= RESET_INCREASE;
+}
+
+function capitalize(text) {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/**
+ * Reset times worth a reminder: windows that are low (or an account that is waiting)
+ * with a reset in the future. Each entry carries a stable key so a timer is set once.
+ */
+function plannedResets(profiles, settings, now = Date.now()) {
+  const threshold = Math.max(settings.notificationThreshold, 20);
+  const plans = [];
+  for (const row of profiles || []) {
+    if (!row?.id || row.hidden) continue;
+    const item = snapshot(row);
+    const waiting = item.state === 'not_ready';
+    for (const [window, value, at, estimated] of [
+      ['session', item.session, item.sessionReset, false],
+      ['weekly', item.weekly, item.weeklyReset, item.weeklyEstimated]
+    ]) {
+      if (at === null || at <= now || at - now > MAX_SCHEDULE_MS) continue;
+      if (!waiting && (value === null || value > threshold)) continue;
+      plans.push({key:item.id + ':' + window + ':' + at, id:item.id, window, at, estimated, account:item});
+    }
+    if (waiting && item.cooldown && item.cooldown > now && item.cooldown - now <= MAX_SCHEDULE_MS &&
+        !plans.some((plan) => plan.id === item.id && Math.abs(plan.at - item.cooldown) < 60_000)) {
+      plans.push({key:item.id + ':timer:' + item.cooldown, id:item.id, window:'timer', at:item.cooldown, estimated:false, account:item});
+    }
+  }
+  return plans;
+}
+
+function resetNotification(plan, headsUp, now = Date.now()) {
+  const label = {session:'5-hour limit', weekly:'Weekly limit', timer:'Session timer'}[plan.window];
+  const item = plan.account;
+  if (headsUp) {
+    return base(item, {
+      key:'heads-up:' + plan.key, kind:'info', title:label + ' resets soon',
+      message:(plan.estimated ? 'The estimated reset' : 'The reset') + ' is ' + (untilText(plan.at, now) || 'moments') + ' away.',
+      valueText:untilText(plan.at, now) || 'Soon', meta:'Get ready to switch back'
+    });
+  }
+  return base(item, {
+    key:'reset:' + plan.key, kind:'success',
+    title:plan.window === 'timer' ? 'Session timer finished' : label + ' reset',
+    message:plan.estimated ? 'The estimated weekly reset has passed. Refreshing to confirm.' :
+      'Usage should be available again. Refreshing to confirm.',
+    valueText:'Reset', percentLeft:100, meta:'Just now'
+  });
+}
+
+module.exports = {
+  THRESHOLDS, DEFAULTS, PROVIDERS, HEADS_UP_MS, normalizeSettings, inQuietHours, untilText, countdownText,
+  NotificationMonitor, plannedResets, resetNotification
+};

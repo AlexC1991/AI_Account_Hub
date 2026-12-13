@@ -2,6 +2,7 @@ import { $ } from './view.js';
 import { Accounts } from './accounts.js';
 import { Statistics } from './statistics.js';
 import { TraySettings } from './tray-settings.js';
+import { NotificationSettings } from './notification-settings.js';
 import { resolveAppearance } from './appearance.cjs';
 
 const paletteRoles = {
@@ -12,12 +13,13 @@ const paletteRoles = {
 class Hub {
   data = { profiles:[], history:[], limits:[], demo:false };
   dataReady = false;
-  preferences = { theme:'hub', palette:'hub', calendar:'month', autoRefresh:false, minimizeToTray:true, notifications:false, communitySharing:false };
+  preferences = { theme:'hub', palette:'hub', calendar:'month', autoRefresh:false, minimizeToTray:true, notifications:true, communitySharing:false };
 
   constructor() {
     this.accounts = new Accounts(this);
     this.statistics = new Statistics(this);
     this.traySettings = new TraySettings(this);
+    this.notificationSettings = new NotificationSettings(this);
     $('nav-accounts').onclick = () => this.navigate('accounts');
     $('nav-statistics').onclick = () => this.navigate('statistics');
     $('reload').onclick = () => this.reload();
@@ -40,10 +42,6 @@ class Hub {
     $('pref-close-tray').onchange = () => this.setPreferences({closeToTray:$('pref-close-tray').checked});
     $('pref-tray').onchange = () => this.setPreferences({minimizeToTray:$('pref-tray').checked});
     $('pref-refresh').onchange = () => this.setPreferences({autoRefresh:$('pref-refresh').checked});
-    $('pref-notifications').onchange = () => this.setPreferences({notifications:$('pref-notifications').checked});
-    $('pref-threshold').onchange = (event) => this.setPreferences({notificationThreshold:Number(event.target.value)});
-    $('pref-limit-reached').onchange = (event) => this.setPreferences({notificationLimitReached:event.target.checked});
-    $('pref-account-ready').onchange = (event) => this.setPreferences({notificationAccountReady:event.target.checked});
     $('pref-hidden').onchange = async () => {
       await this.setPreferences({showHiddenProfiles:$('pref-hidden').checked});
       this.accounts.render();
@@ -223,14 +221,7 @@ class Hub {
       this.data?.demo ? 'Not available in the sample workspace.' : 'Available in the installed app on Windows.';
     $('pref-close-tray').checked = this.preferences.closeToTray;
     $('pref-tray').checked = this.preferences.minimizeToTray;
-    $('pref-notifications').checked = this.preferences.notifications && !this.data.demo;
-    $('pref-notifications').disabled = this.data.demo;
-    $('pref-threshold').value = this.preferences.notificationThreshold;
-    $('pref-limit-reached').checked = this.preferences.notificationLimitReached;
-    $('pref-account-ready').checked = this.preferences.notificationAccountReady;
-    for (const id of ['pref-threshold','pref-limit-reached','pref-account-ready']) {
-      $(id).disabled = !$('pref-notifications').checked;
-    }
+    this.notificationSettings.render();
     $('pref-hidden').checked = Boolean(this.preferences.showHiddenProfiles);
     $('pref-sharing-status').textContent = 'Daily sharing is ' + (this.preferences.communitySharing ? 'on.' : 'off.');
     for (const button of $('settings-dialog').querySelectorAll('[data-sharing]')) {
@@ -264,6 +255,8 @@ class Hub {
         if (!$('settings-dialog').open) $('settings-dialog').showModal();
         $('notification-settings').querySelector('summary').focus();
       },
+      'notification-account': () => this.openNotificationAccount(id),
+      'notification-refresh': () => this.refreshAfterReset(id),
       'tray-auto-on': () => this.setPreferences({autoRefresh:true}),
       'tray-auto-off': () => this.setPreferences({autoRefresh:false}),
       accounts: () => this.navigate('accounts'),
@@ -274,6 +267,27 @@ class Hub {
       contrast: () => this.setPreferences({theme:'contrast'})
     };
     actions[name]?.();
+  }
+
+  /** A notification was clicked: show that account on the Accounts page. */
+  async openNotificationAccount(id) {
+    if (!this.data.profiles.some((row) => row.id === id)) {
+      try { await this.reload({scan:false}); } catch { return; }
+    }
+    const account = this.data.profiles.find((row) => row.id === id);
+    if (!account) return;
+    $('search').value = '';
+    if (account.hidden && !this.preferences.showHiddenProfiles) return;
+    this.navigate('accounts');
+    this.accounts.selected = id;
+    this.accounts.render();
+  }
+
+  /** A reset timer fired: read that account again so the dashboard catches up. */
+  refreshAfterReset(id) {
+    const account = this.data.profiles.find((row) => row.id === id && !row.hidden);
+    if (!account || this.data.demo || this.accounts.working) return;
+    this.accounts.run('refresh',false,false,account).catch(() => {});
   }
 
   async openTrayAccount(id) {
