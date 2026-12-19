@@ -1,3 +1,14 @@
+# AI Account Hub 1.4.3
+
+Release date: 20 December 2026
+
+Installed (Electron) app only. The Python app stays at 1.4.0.
+
+- Simpler Windows notifications: what happened in bold, the account name, and
+  the 5-hour and weekly (or monthly) bars with % left and when each resets,
+  plus an × to close. No description, no small text and no buttons. Clicking
+  the card still opens that account in the Hub.
+
 # AI Account Hub 1.4.2
 
 Release date: 20 December 2026

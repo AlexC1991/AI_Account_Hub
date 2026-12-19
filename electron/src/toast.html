@@ -8,6 +8,20 @@
   <script defer src="generated/toast.js"></script>
 </head>
 <body class="toast-body">
-  <div id="toast" class="toast-frame" aria-live="polite"></div>
+  <article id="toast" class="toast-card" role="status" aria-live="polite">
+    <span class="toast-tone" aria-hidden="true"></span>
+    <div class="toast-content">
+      <div class="toast-top">
+        <span id="toast-avatar" class="toast-avatar" aria-hidden="true"></span>
+        <div class="toast-copy">
+          <strong id="toast-title" class="toast-title"></strong>
+          <span id="toast-account" class="toast-account"></span>
+        </div>
+        <span id="toast-value" class="toast-value"></span>
+        <button id="toast-close" class="toast-close" type="button" title="Dismiss notification" aria-label="Dismiss notification">×</button>
+      </div>
+      <div id="toast-meters" class="toast-meters"></div>
+    </div>
+  </article>
 </body>
 </html>
