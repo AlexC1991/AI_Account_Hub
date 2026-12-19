@@ -1,7 +1,10 @@
 import { $ } from './view.js';
 import { cardHtml, wireAvatars, tickCountdowns } from './notify-card.js';
 
-const SHOWN = 3;
+const SHOWN = 1;
+
+/** An "Update available" or "Update ready to install" card. */
+const isUpdate = (entry) => Boolean(entry?.card) && (entry.card.status === 'Update' || /^Update (available|ready)/.test(entry.title || ''));
 
 /** The sidebar's Notifications section: the latest cards, drawn like the Windows cards, with working buttons. */
 export class NotificationFeed {
@@ -21,12 +24,13 @@ export class NotificationFeed {
   }
 
   render(history) {
-    this.cards = (Array.isArray(history) ? history : []).filter((entry) => entry?.card).slice(0, SHOWN);
+    // Only an update shows in the app; account notifications are for Windows only.
+    this.cards = (Array.isArray(history) ? history : []).filter(isUpdate).slice(0, SHOWN);
     const feed = $('notification-feed');
-    $('notification-feed-clear').hidden = !this.cards.length;
-    feed.innerHTML = this.cards.length ? this.cards.map((entry, index) =>
-      '<div data-card="' + index + '">' + cardHtml(entry.card, {mode:'feed', at:entry.at}) + '</div>').join('') :
-      '<p class="empty">No notifications yet.</p>';
+    feed.closest('section').hidden = !this.cards.length;
+    $('notification-feed-clear').hidden = true;
+    feed.innerHTML = this.cards.map((entry, index) =>
+      '<div data-card="' + index + '">' + cardHtml(entry.card, {mode:'feed', at:entry.at}) + '</div>').join('');
     wireAvatars(feed);
   }
 
