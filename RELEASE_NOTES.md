@@ -1,3 +1,14 @@
+# AI Account Hub 1.4.4
+
+Release date: 20 December 2026
+
+Installed (Electron) app only. The Python app stays at 1.4.0.
+
+- Account notifications no longer appear inside the app; they're Windows
+  notifications only. The app's sidebar shows a Notifications section only
+  when an update is available or ready, and it goes away after Later or
+  once the update is installed.
+
 # AI Account Hub 1.4.3
 
 Release date: 20 December 2026
