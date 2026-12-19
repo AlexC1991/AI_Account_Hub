@@ -62,7 +62,10 @@ def update_login(row: dict) -> tuple[bool, str]:
     row["grokLogin"] = {"cli": cli_saved, "desktop": desktop_saved,
                         "differentAccounts": bool(cli.get("email") and desktop.get("email") and not same_identity)}
     row["accountEmail"] = identity
-    row["accountPlan"] = desktop.get("plan", "") if same_identity else ""
+    # Grok Desktop caches the membership and keeps it after a plan lapses, so the plan the
+    # CLI last showed (a paid allowance or the free plan's upgrade prompt) wins over that cache.
+    reading = row.get("grokUsage") if isinstance(row.get("grokUsage"), dict) else {}
+    row["accountPlan"] = str(reading.get("plan") or "") or (desktop.get("plan", "") if same_identity else "")
     row["lastLimitsError"] = ("Grok Build was not found." if not (grok_cli() or grok_desktop()) else
                               "" if cli_saved or desktop_saved else "Grok Build login not detected for this profile.")
     if not row.get("grokUsage") and not row.get("lastUsageError"):
@@ -79,6 +82,13 @@ def refresh(row: dict, report=None) -> tuple[bool, str]:
     cli_home, _, cli, _ = linked_login(Path(row["codexHome"]).expanduser())
     binary = grok_cli()
     reading = grok_usage.probe_grok_usage(binary, cli_home) if binary and cli else None
+    if reading and reading.get("freePlan"):
+        # No paid plan: Grok shows no allowance, and the Desktop's cached membership is stale.
+        row.update(accountPlan="Free", grokUsage={"period": "", "plan": "Free", "used": None, "reset": "", "at": reading["at"]},
+                   lastLimitsRefreshUtc=reading["at"], weeklyLimitUsedPercent="", weeklyLimitResetUtc="",
+                   weeklyResetEstimateUtc="", weeklyResetEstimateSource="", shortLimitUsedPercent="", shortLimitResetUtc="",
+                   lastUsageError="Grok Build's free plan shows no allowance in the CLI. Open Grok Usage to check it.")
+        return True, "Grok Build is on the free plan."
     if reading:
         row.update(grokUsage=reading, lastLimitsRefreshUtc=reading["at"], lastUsageError="",
                    weeklyLimitUsedPercent=reading["used"], weeklyLimitResetUtc=reading["reset"],
@@ -94,6 +104,12 @@ def refresh(row: dict, report=None) -> tuple[bool, str]:
         return True, "Grok Build allowance refreshed."
     row["lastUsageError"] = ("Grok Build CLI did not return an allowance. Open Grok Usage to check the latest reading."
                              if cli else "Sign in to the linked Grok Build CLI to read its allowance.")
+    # A reading whose reset has passed no longer says anything about the current window.
+    stale = row.get("grokUsage") if isinstance(row.get("grokUsage"), dict) else None
+    passed = core.parse_iso_datetime((stale or {}).get("reset"))
+    if stale and passed is not None and passed <= core.dt.datetime.now(core.dt.timezone.utc):
+        row["grokUsage"] = {**stale, "used": None, "reset": ""}
+        row.update(weeklyLimitUsedPercent="", weeklyLimitResetUtc="")
     return result
 
 

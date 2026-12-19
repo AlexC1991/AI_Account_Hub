@@ -1,9 +1,9 @@
-import { $, providers } from './view.js';
+import { $ } from './view.js';
 import { resolveAppearance } from './appearance.cjs';
+import { cardHtml, wireAvatars, tickCountdowns } from './notify-card.js';
 
 const roles = {base:'bg', rail:'panel', card:'panel2', ink:'text', muted:'text2', quiet:'text3', button:'panelHover',
   border:'border', 'tray-edge':'borderStrong', accent:'accent', good:'success', warn:'warn', bad:'danger'};
-const tones = {success:'--good', warning:'--warn', danger:'--bad', info:'--accent'};
 
 let notification;
 let remaining = 8000;
@@ -19,40 +19,7 @@ function applyTheme(theme) {
     if (palette?.[role]) root.style.setProperty('--' + key, palette[role]);
     else root.style.removeProperty('--' + key);
   }
-  root.style.setProperty('--tone', 'var(' + (tones[notification?.kind] || '--accent') + ')');
   root.style.setProperty('--toast-shadow', mode === 'light' ? 'rgba(0,0,0,.23)' : 'rgba(0,0,0,.44)');
-}
-
-function avatar() {
-  const element = $('toast-avatar');
-  const known = Object.hasOwn(providers, notification.provider);
-  element.style.setProperty('--provider', known ? providers[notification.provider].color : 'var(--accent)');
-  const image = document.createElement('img');
-  image.alt = '';
-  image.src = 'assets/' + (known ? notification.provider : 'hub') + '-icon.png';
-  element.replaceChildren(image);
-}
-
-function text(id, value) {
-  $(id).textContent = value || '';
-  $(id).title = value || '';
-}
-
-function render() {
-  const account = notification.accountName || 'AI Account Hub';
-  const provider = notification.providerLabel;
-  text('toast-title', notification.title);
-  text('toast-account', provider && provider !== account ? account + ' | ' + provider : account);
-  text('toast-message', notification.message);
-  text('toast-value', notification.valueText || 'Notice');
-  text('toast-meta', notification.meta);
-  avatar();
-  const percent = notification.percentLeft;
-  $('toast-progress').hidden = typeof percent !== 'number';
-  if (typeof percent === 'number') {
-    $('toast-progress').firstElementChild.style.width = Math.max(0, Math.min(100, percent)) + '%';
-    $('toast-progress').firstElementChild.hidden = percent <= 0;
-  }
 }
 
 function pause() {
@@ -72,8 +39,7 @@ function dismiss(command = 'closed') {
   if (closing) return;
   closing = true;
   clearTimeout(timer);
-  const card = $('toast');
-  card.classList.add('closing');
+  $('toast').firstElementChild?.classList.add('closing');
   setTimeout(() => window.hubToast.command(command), 120);
 }
 
@@ -83,18 +49,23 @@ async function start() {
   notification = data.notification;
   remaining = Math.max(1000, Number(data.timeout) || 8000);
   applyTheme(data.theme);
-  render();
-  const card = $('toast');
+  const frame = $('toast');
+  frame.innerHTML = cardHtml(notification, {mode:'toast'});
+  wireAvatars(frame);
+  const card = frame.firstElementChild;
   card.classList.toggle('from-above', !data.fromBelow);
+  // The window is sized to the card, so a card with meters and a next-best line gets the room it needs.
+  await window.hubToast.command('size:' + Math.ceil(card.getBoundingClientRect().height));
   requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add('shown')));
   resume();
+  setInterval(() => tickCountdowns(frame), 1000);
   card.addEventListener('mouseenter', pause);
   card.addEventListener('mouseleave', resume);
   card.addEventListener('click', (event) => {
-    if (event.target.closest('#toast-close')) return;
-    dismiss('activate');
+    if (event.target.closest('[data-close]')) return dismiss();
+    const button = event.target.closest('[data-button]');
+    dismiss(button ? 'button:' + button.dataset.button : 'activate');
   });
-  $('toast-close').addEventListener('click', () => dismiss());
   window.hubToast.onTheme(applyTheme);
 }
 

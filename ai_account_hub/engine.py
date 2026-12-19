@@ -278,6 +278,15 @@ class HubEngine(_ClaudeDesktopMixin):
                 reached = "Claude weekly limit"
             profile["limitReachedType"] = reached
         session_reset = str(usage_parsed.get("sessionResetUtc") or "")
+        api_document = L.read_claude_usage_api(L.claude_profile_home(profile))
+        api_usage = L.summarize_claude_usage_api(api_document) if api_document else None
+        if api_usage:
+            # The CLI text leaves the 5-hour reset out while the session is unused.
+            session_reset = session_reset or api_usage["session"]["resetUtc"]
+            if not usage_parsed.get("weeklyResetUtc") and api_usage["weekly"]["resetUtc"]:
+                usage_parsed = {**usage_parsed, "weeklyResetUtc": api_usage["weekly"]["resetUtc"]}
+            if api_usage["resetsAvailable"] is not None:
+                profile["resetCreditsAvailable"] = str(api_usage["resetsAvailable"])
         if session_reset:
             profile["shortLimitResetUtc"] = session_reset
         # Always re-resolve the weekly reset on refresh so it never displays a
@@ -309,6 +318,7 @@ class HubEngine(_ClaudeDesktopMixin):
             "lastRateLimitEvent": previous_summary.get("lastRateLimitEvent") or {},
             "last7dTokens": recent_tokens,
             "last7dMessages": recent_messages,
+            "claudeUsageApi": api_usage or previous_summary.get("claudeUsageApi") or {},
         }
         profile["lastUsageError"] = str(usage_probe.get("error") or "")
         if bool(auth_info.get("loggedIn")):

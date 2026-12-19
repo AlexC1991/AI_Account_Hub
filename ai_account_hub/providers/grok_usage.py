@@ -46,7 +46,13 @@ def parse_grok_usage(lines: list[str], now: dt.datetime) -> dict | None:
     return None
 
 
+def free_plan_shown(lines: list[str]) -> bool:
+    """Grok's header offers an upgrade only to accounts without a paid plan."""
+    return any(re.search(r"\bClick here to Upgrade\b", line, re.I) for line in lines[:6])
+
+
 def probe_grok_usage(binary: str, home: Path) -> dict | None:
+    """The /usage reading, {"freePlan": True} when Grok shows no allowance on a free plan, or None."""
     if sys.platform != "win32":
         return None
     try:
@@ -106,11 +112,14 @@ def probe_grok_usage(binary: str, home: Path) -> dict | None:
             worker.start()
             if not wait_for(ready,15):
                 return None
+            def free_plan():
+                # The header draws after the input box, so look at the screen as it is now.
+                return {"freePlan": True, "at": dt.datetime.now().astimezone().isoformat()} if free_plan_shown(screen.display) else None
             for attempt in range(2):
                 settled(1.5, 3 if attempt == 0 else 2, 15)
                 child.write("/usage")
                 if not wait_for(lambda: any("/usage" in row for row in screen.display),3):
-                    return None
+                    return free_plan()
                 wait_for(lambda:False,0.5)
                 child.write("\r")
                 reading = wait_for(current,12)
@@ -119,7 +128,8 @@ def probe_grok_usage(binary: str, home: Path) -> dict | None:
                         reading = wait_for(lambda: (result if (result := current()) and result["reset"] else None),2) or reading
                     return reading
                 child.write("\x1b")
-            return None
+            # The free plan has no /usage panel; the upgrade prompt is the plan signal.
+            return free_plan()
         except (OSError,RuntimeError,ValueError):
             return None
         finally:

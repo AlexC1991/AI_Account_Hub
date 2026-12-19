@@ -31,7 +31,8 @@ function createUpdater({demo, settings, notify, onStatus}) {
   autoUpdater.on('update-not-available', () => {
     set({state:'current', message:'AI Account Hub ' + app.getVersion() + ' is up to date.', checkedAt:new Date().toISOString()});
     if (manual) notify({key:'update-current', title:'AI Account Hub is up to date', kind:'success',
-      message:'You have the newest release (' + app.getVersion() + ').', valueText:app.getVersion(), meta:'No update needed'}, true);
+      message:'You have the newest release (' + app.getVersion() + ').', valueText:app.getVersion(), meta:'No update needed',
+      status:'Up to date', buttons:[{label:'OK', primary:true, action:{type:'dismiss'}}]}, true);
     manual = false;
   });
   autoUpdater.on('update-available', (info) => {
@@ -42,7 +43,8 @@ function createUpdater({demo, settings, notify, onStatus}) {
       announced = 'available:' + info.version;
       notify({key:'update-available:' + info.version, title:'Update available', kind:'info',
         message:'AI Account Hub ' + info.version + ' is ready to download.', valueText:'v' + info.version,
-        meta:'Click to download', action:{type:'download-update'}}, manual);
+        meta:'Click to download', action:{type:'download-update'}, status:'Update',
+        buttons:[{label:'Download', primary:true, action:{type:'download-update'}}, {label:'Later', action:{type:'dismiss'}}]}, manual);
     }
     manual = false;
   });
@@ -55,14 +57,16 @@ function createUpdater({demo, settings, notify, onStatus}) {
     announced = 'ready:' + info.version;
     notify({key:'update-ready:' + info.version, title:'Update ready to install', kind:'success',
       message:'AI Account Hub ' + info.version + ' has downloaded.', valueText:'v' + info.version,
-      percentLeft:100, meta:'Click to restart', action:{type:'install-update'}}, manual);
+      percentLeft:100, meta:'Click to restart', action:{type:'install-update'}, status:'Update',
+      buttons:[{label:'Restart now', primary:true, action:{type:'install-update'}}, {label:'Later', action:{type:'dismiss'}}]}, manual);
   });
   autoUpdater.on('error', (error) => {
     const message = /\b(404|409)\b/.test(String(error?.message)) ?
       'The newest release has no Windows installer attached yet.' : 'Could not check for updates.';
     set({state:'error', message});
     if (manual) notify({key:'update-error', title:'Update check failed', kind:'warning', message,
-      valueText:'Update', meta:'Try again later'}, true);
+      valueText:'Update', meta:'Try again later', status:'Update',
+      buttons:[{label:'OK', primary:true, action:{type:'dismiss'}}]}, true);
     manual = false;
   });
 

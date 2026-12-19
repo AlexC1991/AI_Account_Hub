@@ -109,18 +109,21 @@ class CalendarWidget(QFrame):
             parsed = L.parse_iso_datetime(reset_raw)
             if parsed is None:
                 continue
-            label = f"{profile.get('name', 'Account')} weekly reset"
+            label = f"{profile.get('name', 'Account')} {L.reset_period_label(profile)} reset"
+            # Repeat at the account's real window length: free Codex plans reset every
+            # 30 days and Grok can be monthly, so a fixed 7-day step put chips on wrong days.
+            step = _dt.timedelta(days=L.reset_period_days(profile))
             # Place the chip on the reset's LOCAL date so it agrees with the local
             # time shown in the day-detail modal (a UTC-evening reset falls on the
             # next local day for east-of-UTC users).
             occ = parsed.astimezone().date()
             while occ > start_day:
-                occ -= _dt.timedelta(days=7)
+                occ -= step
             while occ < start_day:
-                occ += _dt.timedelta(days=7)
+                occ += step
             while occ <= end_day:
                 markers.setdefault(occ.isoformat(), []).append(label)
-                occ += _dt.timedelta(days=7)
+                occ += step
         return markers
 
     # ---------- render (rebuild grid cells only) ----------

@@ -67,7 +67,9 @@ function markersFor(profiles, start, count) {
     const stamp = asDate(profile.weeklyResetEstimateUtc || profile.weeklyLimitResetUtc);
     if (!stamp || Number.isNaN(stamp.getTime())) continue;
     const offset = calendarOrdinal(stamp) - first;
-    for (let index = (offset % 7 + 7) % 7; index < count; index += 7) {
+    // The bridge sends the account's real window length: 30 days on a free Codex plan.
+    const step = Number.isInteger(profile.resetPeriodDays) && profile.resetPeriodDays > 0 ? profile.resetPeriodDays : 7;
+    for (let index = (offset % step + step) % step; index < count; index += step) {
       const key = localDay(addDays(start,index));
       const reset = { profile, time:new Date(stamp.getTime() + (index-offset)*dayMillis),
         estimated:Boolean(profile.weeklyResetEstimateUtc) };
@@ -76,6 +78,17 @@ function markersFor(profiles, start, count) {
     }
   }
   return markers;
+}
+
+/** Claude's usage endpoint: saved resets, extra usage, and anything new Claude reports. */
+function claudeFacts(usage) {
+  if (!usage) return [];
+  const money = (value) => typeof value === 'number' ? (value / 100).toFixed(2) + (usage.currency ? ' ' + usage.currency : '') : '';
+  const extra = usage.extraEnabled ? 'On' + (money(usage.extraUsed) ? ' · ' + money(usage.extraUsed) + ' used' : '') +
+    (money(usage.extraLimit) ? ' of ' + money(usage.extraLimit) : '') : 'Off';
+  const resets = Number.isInteger(usage.resetsAvailable) ? String(usage.resetsAvailable) :
+    usage.newItems?.length ? 'Check: Claude reports ' + usage.newItems.join(', ') : 'None reported';
+  return [['Saved resets',resets],['Extra usage',extra]];
 }
 
 function countdown(stamp) {
@@ -429,13 +442,15 @@ export class Accounts {
       profile.active ? 'In use' : desktopOnly ? 'Desktop profile' : '—';
     // Same rows for every provider, as in the Qt app. Grok's allowance arrives in the weekly
     // fields (monthly on some plans); it has no session window, so those rows read "—".
-    const period = profile.grokUsage?.period === 'monthly' ? 'Monthly' : 'Weekly';
+    const period = {monthly:'Monthly',weekly:'Weekly'}[profile.resetPeriod] ||
+      (profile.grokUsage?.period === 'monthly' ? 'Monthly' : profile.resetPeriod ? 'Window' : 'Weekly');
     const metadata = facts([
       ['Account',profile.accountEmail || profile.accountName],['Plan',profile.plan],['Capability',profile.capability],
       ['Desktop',desktop],
       [period + ' left',limitText(left(profile.weeklyLimitUsedPercent))],
       [period + ' reset',countdown(profile.weeklyResetEstimateUtc || profile.weeklyLimitResetUtc)],
       ['Session left',limitText(left(profile.shortLimitUsedPercent))],['Session reset',countdown(profile.shortLimitResetUtc)],
+      ...claudeFacts(profile.claudeUsage),
       ['Path',profile.codexHome]
     ]);
     const active = document.activeElement;
@@ -722,6 +737,33 @@ export class Accounts {
     this.hub.notice('Account unlinked.');
   }
 
+  /** Re-read Codex accounts whose reset is waiting for its one-minute confirmation (Python does this every tick). */
+  async verifyRollovers() {
+    if (this.working || this.hub.data.demo) return false;
+    const now = Date.now();
+    const due = this.hub.data.profiles.filter((row) => row.provider === 'codex' && row.rolloverDueUtc &&
+      !(Date.parse(row.rolloverDueUtc) > now));
+    if (!due.length) return false;
+    this.working = true;
+    $('refresh-all').disabled = true;
+    this.appendLog(['Verifying Codex limit reset: ' + due.map((row) => row.name).join(', ')]);
+    try {
+      for (const row of due) {
+        const response = await this.hub.request('action',{id:row.id,action:'refresh'});
+        this.appendLog(response.results.map((item) => item.message));
+      }
+      await this.hub.reload({scan:false});
+    } catch (error) {
+      this.appendLog([error.message]);
+    } finally {
+      this.working = false;
+      await window.hub.trayActionComplete();
+      $('refresh-all').disabled = this.hub.data.demo;
+      this.renderDetail();
+    }
+    return true;
+  }
+
   async run(key, all = false, includeHidden = all, row = this.profile()) {
     if ((!row && !all) || this.hub.data.demo || this.working) return;
     if (['use_reset','restore','logout'].includes(key)) {
@@ -785,7 +827,7 @@ export class Accounts {
             window.hub.notify({key:'desktop-login:' + id, title:'Claude Desktop signed in', kind:'success',
               message:outcome.message || 'The Desktop sign-in was captured for this account.',
               accountName:account?.name, provider:'claude', providerLabel:'Claude Code', profileId:id,
-              valueText:'Linked', meta:'Ready to use'});
+              valueText:linkedLeft(account), meta:'Ready to use', status:'Linked'});
             return;
           }
         } catch (error) {
@@ -825,3 +867,8 @@ export class Accounts {
   }
 }
 
+/** Usage left on the tighter window, as the card's big value ("—" before the first reading). */
+function linkedLeft(account) {
+  const known = [left(account?.weeklyLimitUsedPercent), left(account?.shortLimitUsedPercent)].filter((value) => Number.isFinite(value));
+  return known.length ? Math.round(Math.min(...known)) + '%' : '—';
+}

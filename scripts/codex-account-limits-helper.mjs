@@ -103,7 +103,13 @@ try {
   // window before the selected CODEX_HOME account has finished loading. Force
   // account initialization before sampling limits; the samples below then
   // reject any remaining one-off placeholder response.
-  await send("account/read", { refreshToken: false });
+  const accountRead = await send("account/read", { refreshToken: false });
+  // Who this CODEX_HOME is signed in as, so a recheck also updates the account's identity.
+  const accountInfo = accountRead?.account && typeof accountRead.account === "object" ? {
+    type: typeof accountRead.account.type === "string" ? accountRead.account.type : null,
+    email: typeof accountRead.account.email === "string" ? accountRead.account.email : null,
+    planType: typeof accountRead.account.planType === "string" ? accountRead.account.planType : null,
+  } : null;
 
   let resetOutcome = null;
   if (action === "consume-reset") {
@@ -138,6 +144,7 @@ try {
     ok: true,
     refreshedAtIso: new Date().toISOString(),
     resetOutcome,
+    account: accountInfo,
     rateLimits: normalizeRateLimits(rateLimits),
     rateLimitDiagnostics,
     usage: normalizeUsage(usage),

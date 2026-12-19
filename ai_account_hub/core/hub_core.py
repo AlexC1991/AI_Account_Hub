@@ -143,6 +143,7 @@ PROFILE_DEFAULTS = {
     "weeklyResetEstimateUtc": "",
     "weeklyResetEstimateSource": "",
     "weeklyLimitLabel": "Weekly",
+    "weeklyWindowMins": "",
     "limitReachedType": "",
     "resetCreditsAvailable": "",
     "lastResetOutcome": "",
@@ -1220,6 +1221,7 @@ _CODEX_LIMIT_SNAPSHOT_FIELDS = (
     "weeklyLimitResetUtc",
     "weeklyResetEstimateUtc",
     "weeklyResetEstimateSource",
+    "weeklyWindowMins",
 )
 _CODEX_ROLLOVER_POLL_SECONDS = 60
 _CODEX_ROLLOVER_MIN_OBSERVATION_SECONDS = 60
@@ -1415,6 +1417,11 @@ def set_profile_limits_from_result(profile: dict, result: dict) -> None:
     profile["rateLimitDiagnostics"] = (
         diagnostics if isinstance(diagnostics, dict) else {}
     )
+    account = result.get("account") if isinstance(result.get("account"), dict) else {}
+    if account.get("email"):
+        profile["accountEmail"] = str(account["email"])
+    if account.get("planType"):
+        profile["accountPlan"] = str(account["planType"])
     if rate_limits.get("planType") is not None:
         profile["accountPlan"] = str(rate_limits.get("planType") or "")
     # Refresh the account type whenever the probe reports one, independent of
@@ -1449,10 +1456,13 @@ def set_profile_limits_from_result(profile: dict, result: dict) -> None:
         profile["weeklyLimitLabel"] = str(weekly_window.get("label") or "Weekly")
         profile["weeklyLimitUsedPercent"] = "" if weekly_window.get("usedPercent") is None else str(weekly_window.get("usedPercent"))
         profile["weeklyLimitResetUtc"] = iso_from_value(weekly_window.get("resetsAtIso"))
+        duration = sanitize_float(weekly_window.get("windowDurationMins"))
+        profile["weeklyWindowMins"] = str(int(duration)) if duration else ""
     elif "weeklyWindow" in rate_limits and "weekly" not in guarded_windows:
         profile["weeklyLimitLabel"] = "Weekly"
         profile["weeklyLimitUsedPercent"] = ""
         profile["weeklyLimitResetUtc"] = ""
+        profile["weeklyWindowMins"] = ""
 
     usage = result.get("usage") or {}
     profile["usageSummary"] = usage.get("summary") if isinstance(usage.get("summary"), dict) else {}
@@ -1472,7 +1482,7 @@ def set_profile_limits_from_result(profile: dict, result: dict) -> None:
             ),
             "weekly": (
                 "weeklyLimitLabel", "weeklyLimitUsedPercent", "weeklyLimitResetUtc",
-                "weeklyResetEstimateUtc", "weeklyResetEstimateSource",
+                "weeklyResetEstimateUtc", "weeklyResetEstimateSource", "weeklyWindowMins",
             ),
         }
         for window_name in guarded_windows:

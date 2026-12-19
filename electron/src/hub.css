@@ -433,33 +433,64 @@ strong.empty { color:var(--bad); }
 
 /* Signal Rail notification cards (matches ai_account_hub/ui/signal_rail.py) */
 :root.toast-document,.toast-body { background:transparent; overflow:hidden; color-scheme:normal; }
-.toast-body { width:340px; height:124px; font-family:"Segoe UI",system-ui,sans-serif; user-select:none; }
-.toast-card { position:absolute; left:10px; top:10px; width:320px; height:104px; display:flex; padding:1px; gap:0;
-  background:var(--rail); border:1px solid var(--tray-edge,var(--border)); border-radius:8px;
-  box-shadow:0 5px 12px var(--toast-shadow,rgba(0,0,0,.44)); cursor:pointer; overflow:hidden;
-  opacity:0; transform:translateY(9px); transition:opacity 180ms cubic-bezier(.33,1,.68,1),transform 180ms cubic-bezier(.33,1,.68,1); }
-.toast-card.from-above { transform:translateY(-9px); }
-.toast-card.shown { opacity:1; transform:none; }
-.toast-card.closing { opacity:0; transition:opacity 120ms cubic-bezier(.32,0,.67,0); }
-.toast-tone { flex:none; width:4px; border-radius:2px; background:var(--tone,var(--accent)); }
-.toast-content { flex:1; min-width:0; display:flex; flex-direction:column; gap:5px; padding:7px 8px; }
-.toast-top { flex:1; min-height:0; display:flex; align-items:center; gap:8px; }
-.toast-avatar { flex:none; width:30px; height:30px; border-radius:7px; display:grid; place-items:center; overflow:hidden;
-  background:color-mix(in srgb,var(--provider,var(--accent)) 22%,var(--card)); }
-.toast-avatar img { width:30px; height:30px; object-fit:cover; border-radius:7px; }
-.toast-copy { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.35; }
-.toast-copy > *,.toast-meta { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
-.toast-title { color:var(--ink); font-size:12px; font-weight:700; }
-.toast-account { color:var(--quiet); font-size:10px; }
-.toast-message { color:var(--muted); font-size:10px; }
-.toast-metric { flex:none; width:86px; align-self:stretch; display:flex; flex-direction:column; align-items:flex-end; justify-content:flex-start; }
-.toast-body .toast-close { width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:5px; background:transparent;
+.toast-body { width:360px; font-family:"Segoe UI",system-ui,sans-serif; user-select:none; }
+.toast-frame { padding:10px; }
+
+/* Notification card (Windows card and sidebar): account header, status chip, two meters and buttons. */
+.ncard { --tone:var(--accent); position:relative; display:flex; overflow:hidden; background:var(--rail); color:var(--ink);
+  border:1px solid var(--tray-edge,var(--border)); border-radius:10px; font-family:"Segoe UI",system-ui,sans-serif; }
+.ncard.tone-good { --tone:var(--good); } .ncard.tone-warn { --tone:var(--warn); } .ncard.tone-bad { --tone:var(--bad); }
+.ncard-rail { flex:none; width:4px; background:var(--tone); }
+.ncard-main { flex:1; min-width:0; display:flex; flex-direction:column; }
+.ncard-head { display:flex; align-items:center; gap:9px; padding:9px 10px 7px;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--tone) 15%,transparent),transparent 75%); }
+.ncard-avatar { flex:none; width:30px; height:30px; border-radius:7px; display:grid; place-items:center; overflow:hidden; }
+.ncard-avatar img { width:28px; height:28px; object-fit:contain; }
+.ncard-avatar.monogram { background:var(--provider,var(--accent)); color:#fff; font:700 10pt/1 "Segoe UI",sans-serif; }
+.ncard-who { flex:1; min-width:0; display:flex; flex-direction:column; line-height:1.3; }
+.ncard-who strong { font-size:12.5px; font-weight:700; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ncard-who small { font-size:10.5px; color:var(--quiet); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ncard-status { flex:none; font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--tone);
+  border:1px solid color-mix(in srgb,var(--tone) 45%,transparent); border-radius:999px; padding:1px 7px; white-space:nowrap; }
+.ncard-head time { flex:none; font-size:10px; color:var(--quiet); }
+.ncard .ncard-close { flex:none; width:20px; height:20px; min-height:0; padding:0; border:0; border-radius:5px; background:transparent;
   color:var(--quiet); font-size:15px; line-height:1; }
-.toast-body .toast-close:hover { background:var(--button); color:var(--ink); }
-.toast-value { color:var(--tone,var(--accent)); font-size:16px; font-weight:750; line-height:1.3; }
-.toast-meta { max-width:86px; color:var(--quiet); font-size:9px; text-align:right; }
-.toast-progress { height:5px; border-radius:2.5px; background:var(--border); overflow:hidden; }
-.toast-progress > span { display:block; height:100%; min-width:5px; border-radius:2.5px; background:var(--tone,var(--accent)); }
+.ncard .ncard-close:hover { background:var(--button); color:var(--ink); }
+.ncard-event { display:flex; align-items:center; gap:10px; padding:0 10px; }
+.ncard-text { flex:1; min-width:0; display:flex; flex-direction:column; font-size:11px; color:var(--muted); line-height:1.35; }
+.ncard-text b { color:var(--ink); font-size:11.5px; font-weight:700; }
+.ncard-value { flex:none; color:var(--tone); font-size:18px; font-weight:750; font-variant-numeric:tabular-nums; }
+.ncard-meters { display:grid; grid-template-columns:1fr 1fr; gap:12px; padding:8px 10px 0; }
+.ncard-meter { display:grid; grid-template-columns:auto 1fr; gap:3px 6px; align-items:center; font-size:10px; color:var(--quiet); }
+.ncard-meter b { justify-self:end; color:var(--muted); font-weight:600; }
+.ncard-meter small { grid-column:1 / -1; font-size:9.5px; color:var(--quiet); font-variant-numeric:tabular-nums; }
+.ncard-bar { grid-column:1 / -1; height:5px; border-radius:3px; background:var(--border); overflow:hidden; }
+.ncard-bar > i { display:block; height:100%; min-width:0; border-radius:3px; background:var(--quiet); }
+.ncard-meter.hot b { color:var(--tone); }
+.ncard-meter.hot .ncard-bar > i { background:var(--tone); }
+.ncard-next { padding:6px 10px 0; font-size:10.5px; color:var(--quiet); }
+.ncard-next b { color:var(--ink); font-weight:600; }
+.ncard-foot { display:flex; align-items:center; justify-content:flex-end; gap:6px; padding:8px 10px 9px; }
+.ncard-meta { margin-right:auto; min-width:0; font-size:10px; color:var(--quiet); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ncard .ncard-button { min-height:0; padding:3px 10px; border:1px solid var(--tray-edge,var(--border)); border-radius:6px; background:var(--card);
+  color:var(--ink); font:600 11px/1.4 "Segoe UI",sans-serif; white-space:nowrap; cursor:pointer; }
+.ncard .ncard-button:hover { background:var(--button); }
+.ncard .ncard-button.primary { background:var(--tone); border-color:var(--tone); color:#101418; }
+.ncard .ncard-button.primary:hover { filter:brightness(1.08); }
+
+/* The Windows card fades and slides in from the tray side, as before. */
+.ncard-toast { width:340px; cursor:pointer; box-shadow:0 5px 12px var(--toast-shadow,rgba(0,0,0,.44));
+  opacity:0; transform:translateY(9px); transition:opacity 180ms cubic-bezier(.33,1,.68,1),transform 180ms cubic-bezier(.33,1,.68,1); }
+.ncard-toast.from-above { transform:translateY(-9px); }
+.ncard-toast.shown { opacity:1; transform:none; }
+.ncard-toast.closing { opacity:0; transition:opacity 120ms cubic-bezier(.32,0,.67,0); }
+
+/* Sidebar list of recent cards */
+.notification-panel { margin-top:10px; }
+.notification-feed { display:flex; flex-direction:column; gap:8px; }
+.notification-feed [data-card] { cursor:pointer; }
+.ncard-feed { width:100%; }
+.notification-feed .empty { font-size:12px; color:var(--quiet); padding:4px 2px; }
 
 /* Notification history in Customize */
 .notification-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:2px 12px; margin-top:6px; }

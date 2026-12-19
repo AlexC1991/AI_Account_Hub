@@ -1,3 +1,47 @@
+# AI Account Hub 1.4.0
+
+Release date: 19 December 2026
+
+This release gives the installed (Electron) app its own notification cards and a
+Notifications list in the sidebar, stops background checks opening terminal
+windows, and makes Refresh recheck everything about an account, not only usage.
+Both apps get the account fixes; the Python app's notifications are unchanged.
+
+## New Notification Cards In The Installed App
+
+- One card design for Windows notifications and the sidebar: the account name,
+  provider and plan, a status label (Ready, Limit hit, Running low, Signed out,
+  Problem, Soon, Reset, Linked, Update), and the usage left as a percentage.
+- Two usage bars, 5-hour and Weekly (Monthly on plans that reset monthly), each
+  with a live "Resets in" countdown. The bar the alert is about is highlighted.
+- Limit and running-low cards name the best other account to switch to.
+- Buttons on every card: Open in Desktop, Switch to the best account, Snooze 1h
+  (silences that account's running-low alerts for an hour), Sign in, Retry,
+  Download and Restart now for updates.
+- A Notifications section above the Activity log shows the latest three cards,
+  with the same buttons.
+
+## No More Terminal Windows
+
+- The Antigravity CLI (agy) started its own updater in a visible console window
+  every 15 to 20 minutes while the Hub read Gemini usage. The Hub now turns that
+  update check off for its own background reads, in both apps. agy still updates
+  itself when you use it.
+
+## Refresh Rechecks Everything
+
+- Codex: a reset that was still being checked no longer leaves the account stuck
+  on Checking in the installed app. The Hub rechecks it every 15 seconds until
+  the reset is confirmed, even with Auto Refresh off.
+- Codex: the account's email and plan are read from Codex itself, and free plans
+  are labelled Monthly with a 30-day reset.
+- Calendar: reset markers repeat at the account's real period (monthly, weekly
+  or a custom number of days) and move when the reset date moves.
+- Claude Code: reset times are read from Claude's usage service when the CLI
+  gives none, and the account details show extra usage and any saved resets.
+- Grok Build: an account whose membership has lapsed now shows as Free instead
+  of keeping the old Premium plan.
+
 # AI Account Hub 1.3.0
 
 Release date: 13 December 2026
