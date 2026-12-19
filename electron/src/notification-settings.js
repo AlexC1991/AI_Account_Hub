@@ -11,7 +11,7 @@ const toggles = {
   'pref-quiet':'notificationQuietHours'
 };
 
-/** The Notifications and Updates sections of Customize. */
+/** The Notifications section of Settings. */
 export class NotificationSettings {
   constructor(hub) {
     this.hub = hub;
@@ -32,18 +32,11 @@ export class NotificationSettings {
     };
     $('notification-defaults').onclick = () => hub.setPreferences({notificationDefaults:true});
     $('notification-clear').onclick = async () => this.renderHistory((await window.hub.notificationHistory('clear')).data);
-    $('notification-settings').addEventListener('toggle', () => {
-      if ($('notification-settings').open) this.loadHistory();
-    });
     window.hub.onNotificationHistory(() => {
-      if ($('notification-settings').open && $('settings-dialog').open) this.loadHistory();
+      if (!$('notification-settings').hidden && $('settings-dialog').open) this.loadHistory();
     });
 
     $('pref-auto-update').onchange = (event) => hub.setPreferences({autoUpdate:event.target.checked});
-    $('update-check').onclick = () => this.updateCommand('check');
-    $('update-download').onclick = () => this.updateCommand('download');
-    $('update-install').onclick = () => this.updateCommand('install');
-    window.hub.onUpdateStatus((status) => this.renderUpdate(status));
   }
 
   render() {
@@ -64,8 +57,8 @@ export class NotificationSettings {
     $('pref-reset-heads-up').disabled = !enabled || !prefs.notificationResetTimers;
     $('pref-quiet-start').disabled = $('pref-quiet-end').disabled = !enabled || !prefs.notificationQuietHours;
     $('pref-auto-update').checked = Boolean(prefs.autoUpdate);
-    $('update-version').textContent = 'Installed version ' + (prefs.appVersion || '—') + '. Releases come from CodeRook.';
-    this.renderUpdate(prefs.updateStatus);
+    $('update-version').textContent = 'Installed version ' + (prefs.appVersion || '—') + '.';
+    this.hub.updates.render(prefs.updateStatus);
   }
 
   async loadHistory() {
@@ -83,16 +76,4 @@ export class NotificationSettings {
     $('notification-clear').disabled = !items.length;
   }
 
-  async updateCommand(command) {
-    const response = await window.hub.updates(command);
-    if (response.ok) this.renderUpdate(response.data);
-  }
-
-  renderUpdate(status) {
-    const state = status?.state || 'idle';
-    $('update-status').textContent = status?.message || '';
-    $('update-check').disabled = ['unavailable', 'checking', 'downloading'].includes(state);
-    $('update-download').hidden = state !== 'available';
-    $('update-install').hidden = state !== 'ready';
-  }
 }
