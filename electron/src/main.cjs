@@ -217,10 +217,32 @@ async function submitDaily() {
   } finally { automaticSharing = false; }
 }
 
+/** 1.4.1 > 1.4.0, comparing each number in turn. */
+function newerVersion(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
+}
+
+/** An update card stays only while its version is newer than the one running. */
+function keepNotification(entry) {
+  const card = entry?.card || {};
+  if (card.status !== 'Update' && !/^Update (ready|available)/.test(entry?.title || '')) return true;
+  const version = (String(card.key || '').match(/^update-(?:ready|available):(.+)$/) || [])[1] ||
+    (String(card.valueText || '') + ' ' + String(entry.message || '')).match(/\d+\.\d+\.\d+/)?.[0];
+  return !version || newerVersion(version, app.getVersion());
+}
+
 /** A Signal Rail card or native toast was clicked. */
 function activateNotification(item) {
   const action = item?.action || {type:'open'};
-  if (action.type === 'install-update') return updater?.install();
+  if (action.type === 'install-update') {
+    // With nothing downloaded (the card outlived its download, say) Restart opens the update window instead of doing nothing.
+    if (updater?.status().state === 'ready') return updater.install();
+    openWindow();
+    send('check-updates');
+    return;
+  }
   if (action.type === 'download-update') {
     updater?.download();
     openWindow();
@@ -255,7 +277,8 @@ function startNotifications() {
     onActivate:activateNotification,
     onAction:notificationAction,
     onHistory:() => window?.webContents.send('notification-history-changed'),
-    refreshAccount:(id) => send('notification-refresh', id)
+    refreshAccount:(id) => send('notification-refresh', id),
+    keep:keepNotification
   });
   updater = createUpdater({demo, settings:() => normalizeNotifications(preferences),
     notify:(item, manual) => {
@@ -490,6 +513,7 @@ function wire() {
   });
   handle('notification-history', async (request) => {
     if (request === 'clear') notifications?.clearHistory();
+    if (request?.forget) notifications?.forget(String(request.forget));
     return { ok:true, data:notifications?.history() || [] };
   });
   handle('updates', async (request) => {

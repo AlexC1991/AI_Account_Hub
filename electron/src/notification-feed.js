@@ -37,7 +37,9 @@ export class NotificationFeed {
     const button = event.target.closest('[data-button]');
     if (button) {
       const action = entry.card.buttons?.[Number(button.dataset.button)]?.action;
-      if (action) window.hub.notificationAction(action);
+      // Later takes the card off the list; anything else runs.
+      if (action?.type === 'dismiss') window.hub.notificationHistory({forget:entry.at}).then((reply) => this.render(reply.data));
+      else if (action) window.hub.notificationAction(action);
       return;
     }
     if (entry.card.profileId) this.hub.openNotificationAccount(entry.card.profileId);

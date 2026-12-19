@@ -1,3 +1,17 @@
+# AI Account Hub 1.4.2
+
+Release date: 20 December 2026
+
+Installed (Electron) app only. The Python app stays at 1.4.0.
+
+- After updating, the "Update ready to install" card no longer stays in the
+  sidebar. Update cards for the version you're running, or an older one, are
+  removed when the app starts.
+- Restart now on an update card whose download is no longer waiting opens the
+  Software update window, instead of doing nothing.
+- Later (and OK) on a sidebar card removes that card.
+- Settings opens with the focus on the section that's showing.
+
 # AI Account Hub 1.4.1
 
 Release date: 20 December 2026
