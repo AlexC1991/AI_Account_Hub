@@ -434,7 +434,34 @@ strong.empty { color:var(--bad); }
 /* Signal Rail notification cards (matches ai_account_hub/ui/signal_rail.py) */
 :root.toast-document,.toast-body { background:transparent; overflow:hidden; color-scheme:normal; }
 .toast-body { width:360px; font-family:"Segoe UI",system-ui,sans-serif; user-select:none; }
-.toast-frame { padding:10px; }
+.toast-card { position:absolute; left:10px; top:10px; width:340px; display:flex; padding:1px;
+  background:var(--rail); border:1px solid var(--tray-edge,var(--border)); border-radius:8px;
+  box-shadow:0 5px 12px var(--toast-shadow,rgba(0,0,0,.44)); cursor:pointer; overflow:hidden;
+  opacity:0; transform:translateY(9px); transition:opacity 180ms cubic-bezier(.33,1,.68,1),transform 180ms cubic-bezier(.33,1,.68,1); }
+.toast-card.from-above { transform:translateY(-9px); }
+.toast-card.shown { opacity:1; transform:none; }
+.toast-card.closing { opacity:0; transition:opacity 120ms cubic-bezier(.32,0,.67,0); }
+.toast-tone { flex:none; width:4px; border-radius:2px; background:var(--tone,var(--accent)); }
+.toast-content { flex:1; min-width:0; display:flex; flex-direction:column; gap:10px; padding:10px 10px 12px 11px; }
+.toast-top { display:flex; align-items:center; gap:10px; }
+.toast-avatar { flex:none; width:36px; height:36px; border-radius:8px; display:grid; place-items:center; overflow:hidden;
+  background:color-mix(in srgb,var(--provider,var(--accent)) 22%,var(--card)); }
+.toast-avatar img { width:36px; height:36px; object-fit:cover; border-radius:8px; }
+.toast-copy { flex:1; min-width:0; display:flex; flex-direction:column; gap:1px; line-height:1.3; }
+.toast-copy > * { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.toast-title { color:var(--ink); font-size:14px; font-weight:700; }
+.toast-account { color:var(--ink); font-size:13px; }
+.toast-value { flex:none; color:var(--tone,var(--accent)); font-size:18px; font-weight:750; }
+.toast-value:empty { display:none; }
+.toast-body .toast-close { flex:none; align-self:flex-start; width:24px; height:24px; min-height:0; padding:0; border:0; border-radius:5px;
+  background:transparent; color:var(--muted); font-size:17px; line-height:1; }
+.toast-body .toast-close:hover { background:var(--button); color:var(--ink); }
+.toast-meters { display:flex; flex-direction:column; gap:8px; }
+.toast-meters[hidden] { display:none; }
+.toast-meter > div { display:flex; justify-content:space-between; gap:10px; color:var(--ink); font-size:12.5px; }
+.toast-meter b { font-weight:650; }
+.toast-meter progress { height:6px; margin-top:4px; }
+.toast-meter progress.none::-webkit-progress-value { background:transparent; }
 
 /* Notification card (Windows card and sidebar): account header, status chip, two meters and buttons. */
 .ncard { --tone:var(--accent); position:relative; display:flex; overflow:hidden; background:var(--rail); color:var(--ink);
