@@ -41,7 +41,7 @@ FIELDS = (
     "lastLimitsError", "lastUsageError", "shortLimitLabel", "weeklyLimitLabel",
     "shortLimitResetUtc", "weeklyLimitResetUtc", "weeklyResetEstimateUtc", "weeklyResetEstimateSource",
     "shortLimitUsedPercent", "weeklyLimitUsedPercent", "resetCreditsAvailable",
-    "lastLimitsRefreshUtc", "cooldownUntilUtc",
+    "lastLimitsRefreshUtc", "cooldownUntilUtc", "weeklyWindowMins",
 )
 TASK_FIELDS = (
     "provider", "profileId", "profileIds", "accountAttribution", "day",
@@ -135,8 +135,14 @@ def public_profile(row: dict, active: dict, active_claude: str = "") -> dict:
         capability="Grok Build and Grok Bot" if provider(row) == "grok" else core.provider_capability(row).get("label", ""),
         identity=core.masked_account_identity_label(row),
         countdown=core.ready_countdown(row),
+        # Codex holds an apparent reset in "checking" until a second reading a minute later
+        # confirms it. The window schedules that follow-up read from this time.
+        rolloverDueUtc=str(row.get("codexRolloverPollDueUtc") or "")
+        if provider(row) == "codex" and str(row.get("codexLimitVerificationState") or "") == "pending" else "",
         onlineLinks=[pick(link, ("key", "label")) for link in account_online_links(row)],
-        chip=core.calendar_reset_chip_label(profile_display_name(row) + " weekly reset"),
+        chip=core.calendar_reset_chip_label(profile_display_name(row) + " " + core.reset_period_label(row) + " reset"),
+        resetPeriodDays=core.reset_period_days(row),
+        resetPeriod=core.reset_period_label(row),
         active=bool(active and (
             core.same_path(active["codexHome"], row.get("codexHome", "")) if active.get("codexHome")
             else str(active.get("name") or active.get("profileName") or "") == str(row.get("name") or "")
@@ -157,6 +163,13 @@ def public_profile(row: dict, active: dict, active_claude: str = "") -> dict:
             if reset > dt.datetime.now(dt.timezone.utc):
                 result["state"] = "not_ready"
     if provider(row) == "claude":
+        api = (row.get("usageSummary") or {}).get("claudeUsageApi") if isinstance(row.get("usageSummary"), dict) else None
+        if isinstance(api, dict) and api:
+            extra = api.get("extraUsage") if isinstance(api.get("extraUsage"), dict) else {}
+            result["claudeUsage"] = {"extraEnabled": bool(extra.get("enabled")), "extraUsed": extra.get("usedCredits"),
+                                     "extraLimit": extra.get("monthlyLimit"), "currency": str(extra.get("currency") or ""),
+                                     "newItems": [str(item)[:60] for item in api.get("newItems") or []][:8],
+                                     "resetsAvailable": api.get("resetsAvailable")}
         meters, model_only = claude_meters(row)
         result["modelMeters"] = meters
         if not DEMO:
@@ -662,6 +675,7 @@ def action_request(request: dict, report=None) -> dict:
             ok, message = False, short_error(error)
             row["lastLimitsError"] = message
             row["lastLimitsRefreshUtc"] = core.iso_utc_now()
+            core.defer_codex_rollover_poll(row)
         updates = {key: value for key, value in row.items() if original.get(key) != value}
         if updates:
             changed[core.profile_id(row)] = updates

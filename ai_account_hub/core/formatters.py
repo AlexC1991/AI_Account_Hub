@@ -95,11 +95,33 @@ def local_datetime_label(raw: object) -> str:
     return local.strftime("%Y-%m-%d %H:%M")
 
 
+def reset_period_days(profile: dict) -> int:
+    """How many days apart a profile's long-window resets fall on the calendar.
+
+    Codex reports the window length (10080 minutes weekly, 43200 on the free plan);
+    Grok reports a weekly or monthly allowance in its label. Anything else is weekly.
+    """
+    try:
+        minutes = float(profile.get("weeklyWindowMins") or 0)
+    except (TypeError, ValueError):
+        minutes = 0
+    if minutes >= 1440:
+        return max(1, round(minutes / 1440))
+    usage = profile.get("grokUsage") if isinstance(profile.get("grokUsage"), dict) else {}
+    label = str(usage.get("period") or profile.get("weeklyLimitLabel") or "").strip().lower()
+    return 30 if label.startswith("month") else 7
+
+
+def reset_period_label(profile: dict) -> str:
+    days = reset_period_days(profile)
+    return "monthly" if days >= 28 else "weekly" if days == 7 else f"{days}-day"
+
+
 def calendar_reset_chip_label(marker: object) -> str:
     """Short 'Account reset' chip label for a usage-calendar reset marker."""
     text = str(marker or "").strip()
     estimated = "estimate" in text.lower()
-    account = re.split(r"\s+weekly\s+reset", text, maxsplit=1, flags=re.IGNORECASE)[0]
+    account = re.split(r"\s+(?:weekly|monthly|\d+-day)\s+reset", text, maxsplit=1, flags=re.IGNORECASE)[0]
     account = re.sub(r"\b(claude\s+code|antigravity|codex|cursor|grok\s+build)\b", "", account, flags=re.IGNORECASE)
     account = re.sub(r"\baccount\b", "", account, flags=re.IGNORECASE)
     account = re.sub(r"\s+", " ", account).strip()

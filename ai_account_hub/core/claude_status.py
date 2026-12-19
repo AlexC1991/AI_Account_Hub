@@ -336,3 +336,88 @@ def build_claude_usage_buckets(projects_root: Path = hub_core.CLAUDE_PROJECTS_RO
             }
         )
     return rows
+
+
+# ---------------------------------------------------------------------------
+# Claude's usage endpoint: the same read Claude Code's /usage makes. It gives exact
+# reset times for both windows and the account's extra usage, and lets the Hub
+# notice usage items it does not know yet (such as saved resets) when Claude adds them.
+# ---------------------------------------------------------------------------
+CLAUDE_USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
+# Items every account reports today. Anything else that turns up non-empty is new.
+_CLAUDE_USAGE_KNOWN = {
+    "five_hour", "seven_day", "seven_day_oauth_apps", "seven_day_opus", "seven_day_sonnet", "seven_day_cowork",
+    "extra_usage", "limits", "meter", "spend", "seven_day_breakdown", "member_dashboard_available",
+    "usage_credits_settings_path", "pace", "indicator", "message_limit", "usage_scopes", "weekly_scoped_shares",
+}
+
+
+def read_claude_usage_api(home: Path, timeout: float = 8.0) -> dict | None:
+    """Read Claude's usage with this profile's own sign-in, or None.
+
+    The sign-in is only read: an expired token is skipped rather than refreshed, so the
+    Claude Code login it belongs to is never changed by the Hub.
+    """
+    import urllib.request
+    try:
+        oauth = json.loads((home / ".credentials.json").read_text(encoding="utf-8")).get("claudeAiOauth") or {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    token = oauth.get("accessToken")
+    expires = oauth.get("expiresAt")
+    if not isinstance(token, str) or not token:
+        return None
+    if isinstance(expires, (int, float)) and expires / 1000 <= dt.datetime.now(dt.timezone.utc).timestamp() + 30:
+        return None
+    request = urllib.request.Request(CLAUDE_USAGE_URL, headers={
+        "Authorization": "Bearer " + token, "anthropic-beta": "oauth-2025-04-20", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            document = json.loads(response.read(1024 * 1024))
+    except Exception:  # network, HTTP or JSON failure: the CLI reading stands on its own
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def _reset_count(value) -> int | None:
+    """A saved-reset count inside a new usage item, if it names one."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if re.search(r"reset", key, re.I) and re.search(r"count|available|remaining|credits?", key, re.I):
+                if isinstance(item, (int, float)) and not isinstance(item, bool):
+                    return int(item)
+            found = _reset_count(item)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for item in value:
+            found = _reset_count(item)
+            if found is not None:
+                return found
+    return None
+
+
+def summarize_claude_usage_api(document: dict) -> dict:
+    """The parts of the usage reading the Hub keeps."""
+    def window(name):
+        item = document.get(name) if isinstance(document.get(name), dict) else {}
+        used = item.get("utilization")
+        return {"usedPercent": float(used) if isinstance(used, (int, float)) else None,
+                "resetUtc": iso_from_value(item.get("resets_at")) if item.get("resets_at") else ""}
+    extra = document.get("extra_usage") if isinstance(document.get("extra_usage"), dict) else {}
+    new_items = sorted(key for key, value in document.items()
+                       if key not in _CLAUDE_USAGE_KNOWN and value not in (None, False, "", [], {}))
+    resets = None
+    for key in new_items:
+        resets = _reset_count({key: document[key]}) if re.search(r"reset", key, re.I) else _reset_count(document[key])
+        if resets is not None:
+            break
+    return {
+        "session": window("five_hour"),
+        "weekly": window("seven_day"),
+        "extraUsage": {"enabled": bool(extra.get("is_enabled")), "usedCredits": extra.get("used_credits"),
+                       "monthlyLimit": extra.get("monthly_limit"), "currency": extra.get("currency") or ""},
+        "newItems": new_items,
+        "resetsAvailable": resets,
+        "at": iso_utc_now(),
+    }

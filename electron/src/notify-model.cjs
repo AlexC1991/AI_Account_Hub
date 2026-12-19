@@ -11,8 +11,9 @@ const RESET_ANNOUNCED_MS = 6 * 3600_000;
 const HEADS_UP_MS = 10 * 60_000;
 const MAX_SCHEDULE_MS = 8 * 24 * 3600_000;
 
+// The names Python's provider_label() puts on each card.
 const PROVIDERS = {
-  codex:'OpenAI Codex', claude:'Claude Code', antigravity:'Antigravity', grok:'Grok Build', grokbot:'Grok Bot'
+  codex:'Codex', claude:'Claude Code', antigravity:'Antigravity', grok:'Grok Build', grokbot:'Grok Bot'
 };
 
 const DEFAULTS = {
@@ -71,27 +72,23 @@ function inQuietHours(settings, date = new Date()) {
   return start < end ? now >= start && now < end : now >= start || now < end;
 }
 
-/** "2h 14m", "3d 4h" or "" for a time that has passed. */
+/** Python's format_countdown(): "3d 04h", "2h 05m", "12m", "<1m", or "" for a time that has passed. */
 function untilText(target, now = Date.now()) {
   const time = typeof target === 'number' ? target : Date.parse(target || '');
   if (!Number.isFinite(time)) return '';
-  const minutes = Math.round((time - now) / 60_000);
-  if (minutes <= 0) return '';
-  if (minutes < 60) return minutes + 'm';
-  const hours = Math.floor(minutes / 60);
-  if (hours < 48) return hours + 'h ' + (minutes % 60) + 'm';
-  return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h';
+  const seconds = (time - now) / 1000;
+  if (seconds <= 0) return '';
+  const pad = (value) => String(value).padStart(2, '0');
+  const days = Math.floor(seconds / 86400);
+  if (days >= 1) return days + 'd ' + pad(Math.floor((seconds % 86400) / 3600)) + 'h';
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor((seconds % 3600) / 60);
+  if (hours >= 1) return hours + 'h ' + pad(minutes) + 'm';
+  return minutes >= 1 ? minutes + 'm' : '<1m';
 }
 
-/** The bridge sends ready countdowns as "H:MM:SS"; anything else is shown as it is. */
+/** The ready countdown exactly as Python's ready_countdown() gives it, or "" when there is none. */
 function countdownText(raw) {
   const text = String(raw ?? '').trim();
-  const clock = /^(\d+):(\d{2}):\d{2}$/.exec(text);
-  if (clock) {
-    const hours = Number(clock[1]), minutes = Number(clock[2]);
-    if (!hours && !minutes) return '';
-    return hours ? hours + 'h ' + minutes + 'm' : minutes + 'm';
-  }
   return ['', '-', '—', 'now'].includes(text) ? '' : text;
 }
 
@@ -106,38 +103,69 @@ function snapshot(row) {
     id:String(row.id),
     name:String(row.name || 'Account'),
     provider:Object.hasOwn(PROVIDERS, row.provider) ? row.provider : '',
-    providerLabel:PROVIDERS[row.provider] || 'AI Account Hub',
+    providerLabel:row.provider === 'claude' && row.claudeProfileType === 'desktop' ? 'Claude Desktop' :
+      PROVIDERS[row.provider] || 'AI Account Hub',
     state:String(row.state || 'idle'),
     hidden:Boolean(row.hidden),
     weekly, session,
-    weeklyReset:isoTime(row.weeklyLimitResetUtc) ?? isoTime(row.weeklyResetEstimateUtc),
+    // Python reads the estimate first, then the provider's own reset.
+    weeklyReset:isoTime(row.weeklyResetEstimateUtc) ?? isoTime(row.weeklyLimitResetUtc),
     weeklyEstimated:!isoTime(row.weeklyLimitResetUtc) && Boolean(isoTime(row.weeklyResetEstimateUtc)),
     sessionReset:isoTime(row.shortLimitResetUtc),
     cooldown:isoTime(row.cooldownUntilUtc),
     readyCountdown:countdownText(row.countdown),
+    plan:String(row.plan || '').trim(),
+    period:String(row.resetPeriod || 'weekly'),
     error:String(row.lastLimitsError || row.lastUsageError || '').trim()
+  };
+}
+
+/** Both usage windows, for the card's meters. `hot` names the window the card is about. */
+function windows(now, hot = '') {
+  const longLabel = now.period === 'monthly' ? 'Monthly' : now.period === 'weekly' ? 'Weekly' : 'Window';
+  return {
+    session:now.session === null ? null : {label:'5-hour', left:now.session, reset:now.sessionReset, hot:hot.includes('session')},
+    long:now.weekly === null ? null : {label:longLabel, left:now.weekly, reset:now.weeklyReset, hot:hot.includes('weekly')}
   };
 }
 
 function base(now, extra) {
   return {
     profileId:now.id, provider:now.provider, providerLabel:now.providerLabel, accountName:now.name,
-    valueText:'', percentLeft:null, meta:'', action:{type:'account', id:now.id}, ...extra
+    valueText:'', percentLeft:null, meta:'', action:{type:'account', id:now.id},
+    plan:now.plan, windows:windows(now), next:null, buttons:[{label:'Open', action:{type:'account', id:now.id}}],
+    ...extra
   };
 }
 
-/** The best ready account other than `exclude`, by the lower of its two windows. */
+/** The best ready account other than `exclude`: the one with the most left in its tighter window. */
 function bestNext(snapshots, exclude) {
   let best = null;
   for (const item of snapshots.values()) {
     if (item.id === exclude || item.hidden || item.state !== 'ready') continue;
     const known = [item.weekly, item.session].filter((value) => value !== null);
-    const usable = known.length ? Math.min(...known) : -1;
-    if (usable <= 0 && known.length) continue;
-    if (!best || usable > best.usable) best = {item, usable};
+    const left = known.length ? Math.min(...known) : null;
+    if (left !== null && left <= 0) continue;
+    if (!best || (left ?? -1) > (best.left ?? -1)) best = {id:item.id, name:item.name, left};
   }
   return best;
 }
+
+/**
+ * The card's big value: always the usage left as a percentage, never a word, so every card
+ * reads the same way. `which` picks a window; otherwise the tighter of the known windows.
+ */
+function leftText(item, which = '') {
+  const value = which === 'session' ? item.session : which === 'weekly' ? item.weekly :
+    [item.session, item.weekly].filter((left) => left !== null).reduce((low, left) => low === null ? left : Math.min(low, left), null);
+  return value === null || value === undefined ? '—' : Math.round(value) + '%';
+}
+
+const open = (id) => ({label:'Open', action:{type:'account', id}});
+const useDesktop = (id) => ({label:'Open in Desktop', primary:true, action:{type:'desktop', id}});
+const shortName = (name) => String(name).replace(/\s+account$/i, '');
+const switchTo = (next) => ({label:'Switch to ' + shortName(next.name), primary:true, action:{type:'desktop', id:next.id}});
+const snooze = (id) => ({label:'Snooze 1h', action:{type:'snooze', id}});
 
 class NotificationMonitor {
   constructor(settings) {
@@ -217,26 +245,29 @@ class NotificationMonitor {
       resetValues.push(now.weekly);
     }
     const becameReady = ['not_ready', 'checking'].includes(before.state) && now.state === 'ready';
-    if (settings.notificationAccountReady && (resetParts.length || becameReady) && !this.recentlyAnnounced(id, clock)) {
+    if (settings.notificationAccountReady && (resetParts.length || becameReady)) {
       const percent = resetValues.length ? Math.max(...resetValues) : null;
       events.push(base(now, {
         key:'ready:' + id, kind:'success', title:'Account ready again',
-        message:resetParts.length ? capitalize(resetParts.join('; ')) + '.' : 'This account is ready to use again.',
-        valueText:percent !== null ? Math.round(percent) + '%' : 'Ready',
-        percentLeft:percent ?? 100, meta:'Ready to use'
+        message:resetParts.length ? resetParts.join('; ') + '.' : 'This account is ready to use again.',
+        valueText:percent !== null ? Math.round(percent) + '%' : leftText(now),
+        percentLeft:percent, meta:'Ready to use', status:'Ready',
+        windows:windows(now, resetParts.map((part) => part.startsWith('5-hour') ? 'session' : 'weekly').join(',')),
+        buttons:[useDesktop(id), open(id)]
       }));
     }
 
     const reachedLimit = active && before.state === 'ready' && now.state === 'not_ready';
     if (reachedLimit && settings.notificationLimitReached) {
-      const next = bestNext(all, id);
+      const limitNext = bestNext(all, id);
       events.push(base(now, {
         key:'limit:' + id, kind:'danger', title:'Active account limit reached',
-        message:next ? 'Best next: ' + next.item.name + (next.usable >= 0 ? ' · ' + Math.round(next.usable) + '% left' : '') + '.' :
-          'This account is no longer ready. Choose another account.',
+        message:'This account is no longer ready. Choose another account.',
         valueText:'0%', percentLeft:0,
-        meta:now.readyCountdown ? 'Ready in ' + now.readyCountdown : 'Switch account',
-        action:{type:'account', id:next ? next.item.id : id}
+        meta:now.readyCountdown ? 'Ready in ' + now.readyCountdown : 'Switch account', status:'Limit hit',
+        windows:windows(now, [now.session !== null && now.session <= 0 ? 'session' : '',
+          now.weekly !== null && now.weekly <= 0 ? 'weekly' : ''].join(',')),
+        next:limitNext, buttons:limitNext ? [switchTo(limitNext), open(id)] : [open(id)]
       }));
       this.lowLatches.add(id + ':weekly');
       this.lowLatches.add(id + ':session');
@@ -255,6 +286,7 @@ class NotificationMonitor {
         }
       }
       if (low.length) {
+        const lowNext = bestNext(all, id);
         const worst = low.reduce((a, b) => b.value < a.value ? b : a);
         const percent = Math.round(worst.value);
         const [title, message] = low.length > 1 ?
@@ -265,7 +297,9 @@ class NotificationMonitor {
         events.push(base(now, {
           key:'low:' + id + ':' + low.map((item) => item.label).join(','), kind:'warning', title, message,
           valueText:percent + '%', percentLeft:worst.value,
-          meta:resetIn ? 'Resets in ' + resetIn : 'Usage running low'
+          meta:resetIn ? 'Resets in ' + resetIn : 'Usage running low', status:'Running low',
+          windows:windows(now, low.map((item) => item.label).join(',')), next:lowNext,
+          buttons:low.length > 1 && lowNext ? [switchTo(lowNext), snooze(id)] : [snooze(id), open(id)]
         }));
       }
     }
@@ -275,13 +309,15 @@ class NotificationMonitor {
         events.push(base(now, {
           key:'login:' + id, kind:'danger', title:'Sign-in needed',
           message:'This account was signed out. Sign in again to keep tracking it.',
-          valueText:'Sign in', meta:'Open account'
+          valueText:leftText(now), meta:'Open account', status:'Signed out',
+          buttons:[{label:'Sign in', primary:true, action:{type:'login', id}}, open(id)]
         }));
       } else if (now.state === 'error') {
         events.push(base(now, {
           key:'error:' + id, kind:'warning', title:'Account refresh problem',
           message:now.error || 'The provider reported a problem reading this account.',
-          valueText:'Error', meta:'See activity log'
+          valueText:leftText(now), meta:'See activity log', status:'Problem',
+          buttons:[{label:'Retry', primary:true, action:{type:'refresh', id}}, open(id)]
         }));
       }
     }
@@ -292,10 +328,6 @@ class NotificationMonitor {
 function didReset(before, after, threshold) {
   if (before === null || after === null) return false;
   return before <= Math.max(threshold, 20) && after - before >= RESET_INCREASE;
-}
-
-function capitalize(text) {
-  return text ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
 /**
@@ -332,7 +364,9 @@ function resetNotification(plan, headsUp, now = Date.now()) {
     return base(item, {
       key:'heads-up:' + plan.key, kind:'info', title:label + ' resets soon',
       message:(plan.estimated ? 'The estimated reset' : 'The reset') + ' is ' + (untilText(plan.at, now) || 'moments') + ' away.',
-      valueText:untilText(plan.at, now) || 'Soon', meta:'Get ready to switch back'
+      valueText:leftText(item, plan.window), meta:'Get ready to switch back', status:'Soon',
+      windows:windows(item, plan.window === 'session' ? 'session' : plan.window === 'weekly' ? 'weekly' : ''),
+      buttons:[open(item.id)]
     });
   }
   return base(item, {
@@ -340,7 +374,9 @@ function resetNotification(plan, headsUp, now = Date.now()) {
     title:plan.window === 'timer' ? 'Session timer finished' : label + ' reset',
     message:plan.estimated ? 'The estimated weekly reset has passed. Refreshing to confirm.' :
       'Usage should be available again. Refreshing to confirm.',
-    valueText:'Reset', percentLeft:100, meta:'Just now'
+    valueText:leftText(item, plan.window), percentLeft:100, meta:'Just now', status:'Reset',
+    windows:windows(item, plan.window === 'session' ? 'session' : plan.window === 'weekly' ? 'weekly' : ''),
+    buttons:[useDesktop(item.id), open(item.id)]
   });
 }
 

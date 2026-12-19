@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('hub', {
   folder: () => ipcRenderer.invoke('folder'),
   notify: (request) => ipcRenderer.invoke('notify', request),
   notificationHistory: (request = null) => ipcRenderer.invoke('notification-history', request),
+  notificationAction: (action) => ipcRenderer.invoke('notification-action', action),
   updates: (request = null) => ipcRenderer.invoke('updates', request),
   onNotificationHistory: (callback) => ipcRenderer.on('notification-history-changed', () => callback()),
   onUpdateStatus: (callback) => ipcRenderer.on('update-status', (_event, status) => callback(status)),

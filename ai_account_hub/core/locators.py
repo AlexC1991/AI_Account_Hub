@@ -12,6 +12,7 @@ import re
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from ai_account_hub.core import hub_core
@@ -456,6 +457,34 @@ def locate_antigravity_cli_path() -> str:
     return ""
 
 
+# agy checks for an update when its last_check.timestamp is 15 minutes old or more, and
+# starts that check in a new, visible console window. Before a background read the Hub runs
+# the check itself, hidden, then marks it done, so agy stays up to date without a window.
+AGY_UPDATE_INTERVAL_SECONDS = 15 * 60
+
+
+def agy_update_quietly(path: str, now: float | None = None) -> bool:
+    """Run agy's own update check hidden when it is due. True when one ran."""
+    stamp = Path.home() / ".gemini" / "antigravity-cli" / "last_check.timestamp"
+    now = time.time() if now is None else now
+    try:
+        if stamp.exists() and now - stamp.stat().st_mtime < AGY_UPDATE_INTERVAL_SECONDS:
+            return False
+    except OSError:
+        return False
+    try:
+        run_capture(path, ["update"], DEFAULT_WORKSPACE, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        _logger.debug("agy update failed", exc_info=True)
+    try:
+        stamp.parent.mkdir(parents=True, exist_ok=True)
+        stamp.touch()
+        os.utime(stamp, (now, now))
+    except OSError:
+        return False
+    return True
+
+
 def antigravity_cli_diagnostics(path: str, timeout: float = 4) -> dict:
     raw_path = str(path or "").strip()
     if not raw_path:
@@ -554,6 +583,7 @@ def antigravity_cli_usage(path: str, timeout: int = 30) -> dict:
     """
     if not path:
         return {"ok": False, "error": "The Antigravity CLI (agy) was not found."}
+    agy_update_quietly(path)
     try:
         process = run_capture(path, ["usage", "--json"], DEFAULT_WORKSPACE, timeout=timeout)
     except subprocess.TimeoutExpired:

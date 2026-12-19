@@ -21,6 +21,9 @@ function normalizeWindow(window, fallbackLabel) {
   let label = fallbackLabel;
   if (duration === 300) label = "5h";
   else if (duration === 10080) label = "Weekly";
+  // Free Codex plans report a 30-day (43200-minute) window instead of a weekly one.
+  else if (duration && duration >= 28 * 24 * 60 && duration <= 31 * 24 * 60) label = "Monthly";
+  else if (duration === 1440) label = "Daily";
   else if (duration) label = `${duration}m`;
   return {
     label,

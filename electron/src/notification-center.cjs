@@ -12,9 +12,28 @@ const { createSignalRail } = require('./signal-rail.cjs');
 const HISTORY_LIMIT = 50;
 const REPEAT_COOLDOWN_MS = 10 * 60_000;
 
-function createNotificationCenter({userData, icon, demo, anchor, theme, settings, onActivate, onHistory, refreshAccount}) {
+const SNOOZE_MS = 3600_000;
+const ACTION_TYPES = new Set(['account', 'open', 'desktop', 'login', 'refresh', 'snooze', 'dismiss', 'download-update', 'install-update']);
+
+/** A card's button action, checked: only known types, with a short string account id where one is needed. */
+function cleanAction(action) {
+  if (!action || !ACTION_TYPES.has(action.type)) return null;
+  const id = typeof action.id === 'string' ? action.id.slice(0, 400) : '';
+  if (['account', 'desktop', 'login', 'refresh', 'snooze'].includes(action.type) && !id) return null;
+  return id ? {type:action.type, id} : {type:action.type};
+}
+
+function createNotificationCenter({userData, icon, demo, anchor, theme, settings, onActivate, onAction, onHistory, refreshAccount}) {
   const monitor = new NotificationMonitor(settings());
-  const rail = createSignalRail({anchor, theme, onActivate});
+  const snoozed = new Map();
+  const runAction = (action, item) => {
+    const clean = cleanAction(action);
+    if (!clean || clean.type === 'dismiss') return;
+    if (clean.type === 'snooze') snoozed.set(clean.id, Date.now() + SNOOZE_MS);
+    else onAction(clean, item);
+  };
+  const rail = createSignalRail({anchor, theme, onActivate,
+    onButton:(item, index) => runAction(item.buttons?.[index]?.action, item)});
   const historyFile = path.join(userData, 'notification-history.json');
   const recent = new Map();
   const timers = new Map();
@@ -27,8 +46,13 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
   }).catch(() => {});
 
   function remember(item) {
+    // `card` keeps everything the sidebar needs to draw the same card again.
+    const card = {title:item.title, message:item.message, kind:item.kind, provider:item.provider || '',
+      providerLabel:item.providerLabel || '', accountName:item.accountName || '', profileId:item.profileId || '',
+      valueText:item.valueText || '', meta:item.meta || '', status:item.status || '', plan:item.plan || '',
+      windows:item.windows || null, next:item.next || null, buttons:Array.isArray(item.buttons) ? item.buttons.slice(0, 2) : []};
     history = [{at:new Date().toISOString(), title:item.title, message:item.message, kind:item.kind,
-      account:item.accountName || '', provider:item.providerLabel || '', delivered:item.delivered}, ...history].slice(0, HISTORY_LIMIT);
+      account:item.accountName || '', provider:item.providerLabel || '', delivered:item.delivered, card}, ...history].slice(0, HISTORY_LIMIT);
     const content = JSON.stringify(history);
     historyWrite = historyWrite.then(() => fs.writeFile(historyFile, content)).catch(() => {});
     onHistory?.();
@@ -39,8 +63,8 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
     const toast = new Notification({
       title:item.title,
       subtitle:item.accountName,
-      body:[item.accountName && item.accountName !== 'AI Account Hub' ? item.accountName : '', item.message,
-        item.valueText ? item.valueText + (item.meta ? ' · ' + item.meta : '') : item.meta].filter(Boolean).join('\n').slice(0, 300),
+      // Python's fallback (QSystemTrayIcon.showMessage) carries only the title and message.
+      body:String(item.message || '').slice(0, 300),
       icon,
       urgency:item.kind === 'danger' ? 'critical' : 'normal',
       timeoutType:['warning', 'danger'].includes(item.kind) ? 'never' : 'default'
@@ -57,11 +81,17 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
       valueText:'', percentLeft:null, meta:'', action:{type:'open'}, ...item};
     if (!force) {
       if (demo || !current.notifications) return false;
+      const until = snoozed.get(notification.profileId);
+      if (until && until > Date.now() && /^low:/.test(notification.key || '')) return false;
       if (notification.provider && current.notificationMutedProviders.includes(notification.provider)) return false;
+      // Python's account cards (ready, limit, low) repeat-guard themselves with latches, so only
+      // the Electron-only cards are held back from repeating within ten minutes.
       const key = notification.key || notification.title + '|' + notification.message;
-      const last = recent.get(key);
-      if (last && Date.now() - last < REPEAT_COOLDOWN_MS) return false;
-      recent.set(key, Date.now());
+      if (!/^(ready|limit|low):/.test(key)) {
+        const last = recent.get(key);
+        if (last && Date.now() - last < REPEAT_COOLDOWN_MS) return false;
+        recent.set(key, Date.now());
+      }
       if (inQuietHours(current)) {
         remember({...notification, delivered:false});
         return false;
@@ -116,7 +146,12 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
     deliver,
     test() {
       return deliver({title:'AI Account Hub notifications', message:'Signal Rail notifications are working.',
-        kind:'info', valueText:'Notice', meta:'AI Account Hub'}, {force:true, timeout:7000});
+        kind:'info', valueText:'Notice', meta:'AI Account Hub', status:'Test',
+        buttons:[{label:'OK', primary:true, action:{type:'dismiss'}}]}, {force:true, timeout:7000});
+    },
+    /** A button pressed on a card in the sidebar. */
+    runAction(action) {
+      runAction(action, null);
     },
     history:() => history,
     clearHistory() {

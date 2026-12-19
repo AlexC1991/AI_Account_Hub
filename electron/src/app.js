@@ -3,6 +3,7 @@ import { Accounts } from './accounts.js';
 import { Statistics } from './statistics.js';
 import { TraySettings } from './tray-settings.js';
 import { NotificationSettings } from './notification-settings.js';
+import { NotificationFeed } from './notification-feed.js';
 import { resolveAppearance } from './appearance.cjs';
 
 const paletteRoles = {
@@ -20,6 +21,7 @@ class Hub {
     this.statistics = new Statistics(this);
     this.traySettings = new TraySettings(this);
     this.notificationSettings = new NotificationSettings(this);
+    this.notificationFeed = new NotificationFeed(this);
     $('nav-accounts').onclick = () => this.navigate('accounts');
     $('nav-statistics').onclick = () => this.navigate('statistics');
     $('reload').onclick = () => this.reload();
@@ -237,6 +239,8 @@ class Hub {
     if (automatic) this.timer = setInterval(() => {
       if (this.data.profiles.some((row) => !row.hidden)) this.accounts.run('refresh',true,false);
     }, 5 * 60_000);
+    // A pending Codex reset must be confirmed even when Auto Refresh is off.
+    if (!this.rolloverTimer) this.rolloverTimer = setInterval(() => this.accounts.verifyRollovers(), 15_000);
   }
 
   menu(command) {
@@ -257,6 +261,7 @@ class Hub {
       },
       'notification-account': () => this.openNotificationAccount(id),
       'notification-refresh': () => this.refreshAfterReset(id),
+      'notification-login': () => this.loginFromNotification(id),
       'tray-auto-on': () => this.setPreferences({autoRefresh:true}),
       'tray-auto-off': () => this.setPreferences({autoRefresh:false}),
       accounts: () => this.navigate('accounts'),
@@ -281,6 +286,14 @@ class Hub {
     this.navigate('accounts');
     this.accounts.selected = id;
     this.accounts.render();
+  }
+
+  /** "Sign in" on a card: show the account and start its sign-in. */
+  async loginFromNotification(id) {
+    await this.openNotificationAccount(id);
+    const account = this.data.profiles.find((row) => row.id === id && !row.hidden);
+    if (!account || this.data.demo || this.accounts.working) return;
+    this.accounts.run('login',false,false,account).catch(() => {});
   }
 
   /** A reset timer fired: read that account again so the dashboard catches up. */

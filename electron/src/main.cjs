@@ -229,6 +229,17 @@ function activateNotification(item) {
   if (action.type === 'account' && action.id) send('notification-account', String(action.id));
 }
 
+/** A card button: run what it names. Account actions go to the window, which owns the accounts. */
+function notificationAction(action) {
+  if (action.type === 'desktop') return send('tray-desktop', action.id);
+  if (action.type === 'refresh') return send('notification-refresh', action.id);
+  if (action.type === 'login') {
+    openWindow();
+    return send('notification-login', action.id);
+  }
+  activateNotification({action});
+}
+
 function notificationTheme() {
   return {appearance, preferences:{theme:preferences.theme, palette:preferences.palette}};
 }
@@ -240,6 +251,7 @@ function startNotifications() {
     theme:notificationTheme,
     settings:() => preferences,
     onActivate:activateNotification,
+    onAction:notificationAction,
     onHistory:() => window?.webContents.send('notification-history-changed'),
     refreshAccount:(id) => send('notification-refresh', id)
   });
@@ -461,10 +473,15 @@ function wire() {
       key:text(request?.key, 120) || undefined, title:text(request?.title, 80) || 'AI Account Hub', kind,
       message:text(request?.message, 220), accountName:text(request?.accountName, 80) || 'AI Account Hub',
       provider:text(request?.provider, 20), providerLabel:text(request?.providerLabel, 40) || 'AI Account Hub',
-      valueText:text(request?.valueText, 12), meta:text(request?.meta, 40),
+      valueText:text(request?.valueText, 12), meta:text(request?.meta, 40), status:text(request?.status, 16),
       percentLeft:Number.isFinite(request?.percentLeft) ? request.percentLeft : null,
-      action:request?.profileId ? {type:'account', id:text(request.profileId, 200)} : {type:'open'}
+      action:request?.profileId ? {type:'account', id:text(request.profileId, 200)} : {type:'open'},
+      buttons:request?.profileId ? [{label:'Open', primary:true, action:{type:'account', id:text(request.profileId, 200)}}] : []
     });
+    return { ok:true };
+  });
+  handle('notification-action', async (request) => {
+    notifications?.runAction(request);
     return { ok:true };
   });
   handle('notification-history', async (request) => {

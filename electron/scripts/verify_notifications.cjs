@@ -62,7 +62,7 @@ test('reset is detected from a large rise for any account', () => {
   assert.equal(events[0].kind, 'success');
 });
 
-test('limit reached names the best next account and points at it', () => {
+test('limit reached matches the Python card and opens the same account', () => {
   const monitor = new NotificationMonitor({notificationThreshold:15});
   const other = profile({id:'codex:other', session:18, weekly:30});
   other.name = 'Codex Two';
@@ -70,21 +70,26 @@ test('limit reached names the best next account and points at it', () => {
   const events = monitor.evaluate([profile({state:'not_ready', session:100, countdown:'2:14:00'}), other], ['codex:test']);
   assert.equal(events.length, 1);
   assert.equal(events[0].title, 'Active account limit reached');
-  assert.equal(events[0].message, 'Best next: Codex Two · 70% left.');
-  assert.equal(events[0].meta, 'Ready in 2h 14m');
-  assert.deepEqual(events[0].action, {type:'account', id:'codex:other'});
+  assert.equal(events[0].message, 'This account is no longer ready. Choose another account.');
+  assert.equal(events[0].meta, 'Ready in 2:14:00');
+  assert.deepEqual(events[0].action, {type:'account', id:'codex:test'});
   // No low warning follows a limit-reached event once the account is ready again.
   assert.equal(monitor.evaluate([profile({state:'ready', session:90}), other], ['codex:test'])
     .filter((item) => item.kind === 'warning').length, 0);
 });
 
-test('becoming ready notifies unless a reset timer already announced it', () => {
+test('becoming ready always notifies, as in Python, with no bar when no percentage rose', () => {
   const monitor = new NotificationMonitor({});
   monitor.evaluate([profile({state:'not_ready'})], []);
-  assert.equal(monitor.evaluate([profile({state:'ready'})], [])[0].title, 'Account ready again');
+  const [ready] = monitor.evaluate([profile({state:'ready'})], []);
+  assert.equal(ready.title, 'Account ready again');
+  assert.equal(ready.message, 'This account is ready to use again.');
+  assert.equal(ready.valueText, '50%', 'the value is the usage left, never a word');
+  assert.equal(ready.percentLeft, null);
+  assert.equal(ready.providerLabel, 'Codex');
   monitor.evaluate([profile({state:'not_ready'})], []);
   monitor.markReset('codex:test');
-  assert.deepEqual(monitor.evaluate([profile({state:'ready'})], []), []);
+  assert.equal(monitor.evaluate([profile({state:'ready'})], []).length, 1);
 });
 
 test('settings switches turn each event off', () => {
@@ -147,9 +152,12 @@ test('quiet hours wrap past midnight', () => {
 });
 
 test('time text', () => {
-  assert.equal(untilText(Date.now() + 134 * 60_000 + 20_000), '2h 14m');
+  // Python's format_countdown() spellings.
+  assert.equal(untilText(Date.now() + 124 * 60_000 + 20_000), '2h 04m');
+  assert.equal(untilText(Date.now() + (3 * 24 + 4) * 3600_000 + 60_000), '3d 04h');
+  assert.equal(untilText(Date.now() + 30_000), '<1m');
   assert.equal(untilText(Date.now() - 1000), '');
-  assert.equal(countdownText('0:05:00'), '5m');
+  assert.equal(countdownText('0:05:00'), '0:05:00');
   assert.equal(countdownText('-'), '');
 });
 

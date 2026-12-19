@@ -7,14 +7,15 @@ const { pathToFileURL } = require('node:url');
 
 const file = path.join(__dirname, 'toast.html');
 const url = pathToFileURL(file).href;
-// The window includes ten pixels of shadow space around the 320x104 card.
-const WIDTH = 340;
-const HEIGHT = 124;
+// The window includes ten pixels of shadow space around the 340px card. Each card reports
+// its own height once drawn (meters and a next-best line make some taller).
+const WIDTH = 360;
+const START_HEIGHT = 200;
 const MAX_VISIBLE = 3;
 const STACK_GAP = 6;
 const MARGIN = 8;
 
-function createSignalRail({anchor, theme, onActivate}) {
+function createSignalRail({anchor, theme, onActivate, onButton}) {
   const toasts = [];
 
   function geometry() {
@@ -35,8 +36,8 @@ function createSignalRail({anchor, theme, onActivate}) {
     let y = bottom ? area.y + area.height - MARGIN : area.y + MARGIN;
     const result = new Map();
     for (const toast of [...toasts].reverse()) {
-      if (bottom) { y -= HEIGHT; result.set(toast, {x, y}); y -= STACK_GAP; }
-      else { result.set(toast, {x, y}); y += HEIGHT + STACK_GAP; }
+      if (bottom) { y -= toast.height; result.set(toast, {x, y}); y -= STACK_GAP; }
+      else { result.set(toast, {x, y}); y += toast.height + STACK_GAP; }
     }
     return {result, bottom};
   }
@@ -78,15 +79,36 @@ function createSignalRail({anchor, theme, onActivate}) {
       remove(toast);
       onActivate(toast.notification);
     }
+    const button = /^button:(\d)$/.exec(String(command));
+    if (button) {
+      remove(toast);
+      onButton?.(toast.notification, Number(button[1]));
+    }
+    const size = /^size:(\d{2,3})$/.exec(String(command));
+    if (size) {
+      toast.height = Math.max(80, Math.min(420, Number(size[1]) + 20));
+      const {result} = targets();
+      for (const [item, target] of result) {
+        if (item === toast) toast.window.setBounds({...target, width:WIDTH, height:toast.height});
+        else if (item.shown) animate(item, target);
+      }
+      reveal(toast);
+    }
     return null;
   });
+
+  function reveal(toast) {
+    if (toast.shown || toast.window.isDestroyed()) return;
+    toast.shown = true;
+    toast.window.showInactive();
+  }
 
   function show(notification, timeout) {
     if (!screen.getAllDisplays().length) return false;
     // Drop the oldest card first, so a burst never places a fourth window.
     while (toasts.length >= MAX_VISIBLE) remove(toasts[0]);
     const window = new BrowserWindow({
-      width:WIDTH, height:HEIGHT, show:false, frame:false, transparent:true, resizable:false, movable:false,
+      width:WIDTH, height:START_HEIGHT, show:false, frame:false, transparent:true, resizable:false, movable:false,
       minimizable:false, maximizable:false, fullscreenable:false, skipTaskbar:true, alwaysOnTop:true,
       focusable:false, hasShadow:false, backgroundColor:'#00000000', title:'AI Account Hub notification',
       webPreferences:{sandbox:true, contextIsolation:true, nodeIntegration:false,
@@ -95,20 +117,17 @@ function createSignalRail({anchor, theme, onActivate}) {
     window.setAlwaysOnTop(true, 'pop-up-menu');
     window.webContents.setWindowOpenHandler(() => ({action:'deny'}));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
-    const toast = {window, notification, shown:false,
+    const toast = {window, notification, shown:false, height:START_HEIGHT,
       timeout:timeout || (['warning', 'danger'].includes(notification.kind) ? 12_000 : 8_000)};
     toasts.push(toast);
     const {result, bottom} = targets();
     toast.fromBelow = bottom;
     for (const [item, target] of result) {
-      if (item === toast) window.setBounds({...target, width:WIDTH, height:HEIGHT});
+      if (item === toast) window.setBounds({...target, width:WIDTH, height:toast.height});
       else animate(item, target);
     }
-    window.once('ready-to-show', () => {
-      if (window.isDestroyed()) return;
-      toast.shown = true;
-      window.showInactive();
-    });
+    // Shown once the card has reported its height; the timer covers a card that never does.
+    window.once('ready-to-show', () => setTimeout(() => reveal(toast), 1500));
     window.on('closed', () => remove(toast));
     window.loadFile(file).catch(() => remove(toast));
     return true;

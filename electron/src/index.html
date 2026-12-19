@@ -64,6 +64,10 @@
       </div>
       <aside class="details" aria-label="Selected account details">
         <div id="account-detail"></div>
+        <section class="notification-panel" aria-labelledby="notification-feed-title">
+          <div class="between detail-label"><h2 id="notification-feed-title">Notifications</h2><button id="notification-feed-clear" class="text-button" hidden>Clear</button></div>
+          <div id="notification-feed" class="notification-feed" aria-live="polite"></div>
+        </section>
         <section class="activity-panel" aria-labelledby="activity-title">
           <div class="between detail-label"><h2 id="activity-title">Activity log</h2><button id="refresh-detail" class="text-button">Refresh</button></div>
           <div id="activity-log" class="card log" tabindex="0" aria-labelledby="activity-title" aria-live="polite" aria-relevant="additions"></div>
