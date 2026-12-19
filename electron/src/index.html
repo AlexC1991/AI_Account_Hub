@@ -22,7 +22,7 @@
       <button id="reload">Reload</button>
       <button id="refresh-all">Refresh all</button>
       <button id="auto-refresh" aria-pressed="false">Auto Refresh · Off</button>
-      <button id="customize">Customize</button>
+      <button id="customize">Settings</button>
     </div>
   </header>
   <main>
@@ -140,56 +140,81 @@
     </form>
   </dialog>
   <dialog id="detail-dialog"><div class="between"><h2 id="dialog-title"></h2><button data-close="detail-dialog" aria-label="Close">×</button></div><div id="dialog-body"></div></dialog>
-  <dialog id="settings-dialog" aria-labelledby="settings-title">
-    <div class="between"><h2 id="settings-title">Customize AI Account Hub</h2><button data-close="settings-dialog" aria-label="Close">×</button></div>
-    <div class="customize-fields">
-      <label>Palette <select id="pref-palette"></select></label>
-      <label>Appearance <select id="pref-theme"><option value="hub">Follow Python app</option><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label>
-      <label>Account cards <select id="pref-cards"></select></label>
-      <label>Default calendar <select id="pref-calendar"><option value="month">Month</option><option value="week">Week</option></select></label>
-    </div>
-    <p class="caption pref-preview">Changes apply immediately.</p>
-    <label class="check" id="pref-startup-row"><input type="checkbox" id="pref-startup"> Start with Windows (opens in the system tray)</label>
-    <label class="check"><input type="checkbox" id="pref-close-tray"> Keep running in the system tray when closed</label>
-    <label class="check"><input type="checkbox" id="pref-tray"> Minimize to system tray</label>
-    <label class="check"><input type="checkbox" id="pref-refresh"> Auto refresh linked accounts</label>
-    <label class="check"><input type="checkbox" id="pref-hidden"> Show hidden profiles in Accounts</label>
-    <div class="toolbar sharing-settings"><button type="button" id="customize-tray">Best Next widget settings</button></div>
-    <details class="sharing-settings" id="notification-settings">
-      <summary>Notifications</summary>
-      <p class="caption">Warnings follow the account currently in use. Reset notifications apply to every account.</p>
-      <label class="check"><input type="checkbox" id="pref-notifications"> Enable Signal Rail notifications</label>
-      <label>Warn when usage reaches <select id="pref-threshold" data-notification><option value="5">5% left</option><option value="10">10% left</option><option value="15">15% left</option><option value="20">20% left</option><option value="25">25% left</option></select></label>
-      <label class="check"><input type="checkbox" id="pref-account-ready" data-notification> Notify when an account resets or becomes ready</label>
-      <label class="check"><input type="checkbox" id="pref-limit-reached" data-notification> Notify when the active account reaches a limit</label>
-      <label class="check"><input type="checkbox" id="pref-reset-timers" data-notification> Notify at the moment a limit is due to reset</label>
-      <label class="check"><input type="checkbox" id="pref-reset-heads-up" data-notification> Also warn 10 minutes before a reset</label>
-      <label class="check"><input type="checkbox" id="pref-problems" data-notification> Sign-in, refresh and Community sharing problems</label>
-      <label class="check"><input type="checkbox" id="pref-update-notices" data-notification> App updates</label>
-      <label class="check"><input type="checkbox" id="pref-quiet" data-notification> Quiet hours from <select id="pref-quiet-start" data-notification aria-label="Quiet hours start"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select> to <select id="pref-quiet-end" data-notification aria-label="Quiet hours end"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></label>
-      <fieldset class="notification-providers"><legend class="caption">Notify about these providers</legend><div class="notification-grid" id="pref-providers"></div></fieldset>
-      <div class="toolbar"><button type="button" id="notification-test">Send test</button><button type="button" id="notification-defaults">Reset defaults</button></div>
-      <h3 class="section-gap">Recent notifications</h3>
-      <ul class="notification-history" id="notification-history"></ul>
-      <div class="toolbar"><button type="button" id="notification-clear">Clear history</button></div>
-    </details>
-    <details class="sharing-settings" id="update-settings">
-      <summary>Updates</summary>
-      <p class="caption" id="update-version"></p>
-      <label class="check"><input type="checkbox" id="pref-auto-update"> Download and install updates automatically</label>
-      <p class="caption" id="update-status" role="status"></p>
-      <div class="toolbar"><button type="button" id="update-check">Check for updates</button><button type="button" id="update-download" hidden>Download update</button><button type="button" class="primary" id="update-install" hidden>Restart and install</button></div>
-    </details>
-    <section class="sharing-settings" aria-labelledby="sharing-heading">
-      <h3 id="sharing-heading">Community contribution</h3>
-      <p id="pref-sharing-status" class="caption"></p>
-      <div class="toolbar">
-        <button type="button" data-sharing="preview">Preview submission</button>
-        <button type="button" data-sharing="disable">Turn off daily sharing</button>
-        <button type="button" data-sharing="withdraw">Withdraw contributions</button>
+  <dialog id="settings-dialog" class="settings-window" aria-labelledby="settings-title">
+    <header class="settings-head"><h2 id="settings-title">Settings</h2><button data-close="settings-dialog" aria-label="Close settings">×</button></header>
+    <div class="settings-body">
+      <nav class="settings-nav" aria-label="Settings sections">
+        <button type="button" data-settings-page="general" aria-current="page" autofocus>General</button>
+        <button type="button" data-settings-page="appearance">Appearance</button>
+        <button type="button" data-settings-page="notifications">Notifications</button>
+        <button type="button" data-settings-page="updates">Updates<span class="settings-badge" id="settings-update-badge" hidden>1</span></button>
+        <button type="button" data-settings-page="community">Community</button>
+      </nav>
+      <div class="settings-pages">
+        <section class="settings-page" data-page="general" aria-label="General">
+          <h3>Start and close</h3>
+          <label class="check" id="pref-startup-row"><input type="checkbox" id="pref-startup"> Start with Windows (opens in the system tray)</label>
+          <label class="check"><input type="checkbox" id="pref-close-tray"> Keep running in the system tray when closed</label>
+          <label class="check"><input type="checkbox" id="pref-tray"> Minimize to system tray</label>
+          <h3>Accounts</h3>
+          <label class="check"><input type="checkbox" id="pref-refresh"> Auto refresh linked accounts</label>
+          <label class="check"><input type="checkbox" id="pref-hidden"> Show hidden profiles in Accounts</label>
+          <h3>Best Next widget</h3>
+          <p class="caption">The tray popup that suggests the account to use next.</p>
+          <div class="toolbar"><button type="button" id="customize-tray">Best Next widget settings</button></div>
+        </section>
+        <section class="settings-page" data-page="appearance" aria-label="Appearance" hidden>
+          <h3>Look</h3>
+          <div class="customize-fields">
+            <label>Palette <select id="pref-palette"></select></label>
+            <label>Appearance <select id="pref-theme"><option value="hub">Follow Python app</option><option value="dark">Dark</option><option value="light">Light</option><option value="contrast">High contrast</option></select></label>
+            <label>Account cards <select id="pref-cards"></select></label>
+            <label>Default calendar <select id="pref-calendar"><option value="month">Month</option><option value="week">Week</option></select></label>
+          </div>
+          <p class="caption pref-preview">Changes apply immediately.</p>
+        </section>
+        <section class="settings-page" data-page="notifications" id="notification-settings" aria-label="Notifications" hidden>
+          <h3>Notifications</h3>
+          <p class="caption">Warnings follow the account currently in use. Reset notifications apply to every account.</p>
+          <label class="check"><input type="checkbox" id="pref-notifications"> Enable notifications</label>
+          <label>Warn when usage reaches <select id="pref-threshold" data-notification><option value="5">5% left</option><option value="10">10% left</option><option value="15">15% left</option><option value="20">20% left</option><option value="25">25% left</option></select></label>
+          <h3>Notify me about</h3>
+          <label class="check"><input type="checkbox" id="pref-account-ready" data-notification> An account resets or becomes ready</label>
+          <label class="check"><input type="checkbox" id="pref-limit-reached" data-notification> The active account reaches a limit</label>
+          <label class="check"><input type="checkbox" id="pref-reset-timers" data-notification> The moment a limit is due to reset</label>
+          <label class="check indent"><input type="checkbox" id="pref-reset-heads-up" data-notification> Also 10 minutes before a reset</label>
+          <label class="check"><input type="checkbox" id="pref-problems" data-notification> Sign-in, refresh and Community sharing problems</label>
+          <label class="check"><input type="checkbox" id="pref-update-notices" data-notification> App updates</label>
+          <label class="check"><input type="checkbox" id="pref-quiet" data-notification> Quiet hours from <select id="pref-quiet-start" data-notification aria-label="Quiet hours start"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select> to <select id="pref-quiet-end" data-notification aria-label="Quiet hours end"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></label>
+          <fieldset class="notification-providers"><legend class="caption">Providers</legend><div class="notification-grid" id="pref-providers"></div></fieldset>
+          <div class="toolbar"><button type="button" id="notification-test">Send test</button><button type="button" id="notification-defaults">Reset defaults</button></div>
+          <h3>Recent notifications</h3>
+          <ul class="notification-history" id="notification-history"></ul>
+          <div class="toolbar"><button type="button" id="notification-clear">Clear history</button></div>
+        </section>
+        <section class="settings-page" data-page="updates" id="update-settings" aria-label="Updates" hidden>
+          <h3>Updates</h3>
+          <p class="caption" id="update-version"></p>
+          <div class="update-panel" id="update-panel"></div>
+          <label class="check"><input type="checkbox" id="pref-auto-update"> Download updates automatically</label>
+          <p class="caption">Releases come from CodeRook. An update installs when you restart the app.</p>
+        </section>
+        <section class="settings-page" data-page="community" aria-label="Community" hidden>
+          <h3 id="sharing-heading">Community contribution</h3>
+          <p id="pref-sharing-status" class="caption"></p>
+          <div class="toolbar">
+            <button type="button" data-sharing="preview">Preview submission</button>
+            <button type="button" data-sharing="disable">Turn off daily sharing</button>
+            <button type="button" data-sharing="withdraw">Withdraw contributions</button>
+          </div>
+        </section>
       </div>
-    </section>
-    <div class="toolbar dialog-footer"><button class="primary" data-close="settings-dialog">Done</button></div>
+    </div>
+    <footer class="settings-foot"><button class="primary" data-close="settings-dialog">Done</button></footer>
+  </dialog>
+  <dialog id="update-dialog" class="update-window" aria-labelledby="update-title">
+    <header class="settings-head"><h2 id="update-title">Software update</h2><button data-close="update-dialog" aria-label="Close">×</button></header>
+    <div class="update-panel large" id="update-dialog-panel"></div>
   </dialog>
   <dialog id="tray-settings-dialog" aria-labelledby="tray-settings-title">
     <form id="tray-settings-form">

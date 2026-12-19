@@ -1,3 +1,30 @@
+# AI Account Hub 1.4.1
+
+Release date: 20 December 2026
+
+An update to the installed (Electron) app only. The Python app stays at 1.4.0.
+
+## Updates That Work
+
+- CodeRook's download sometimes fails for a moment. The app used to give up
+  silently until its next check, six hours later. It now retries the download
+  after 10 seconds, 30 seconds and 90 seconds, then every 30 minutes.
+- A new Software update window: what's installed, what's new, the release
+  notes, a full download bar with megabytes and percentage, and Restart now
+  once it's ready. Restart installs the update silently and opens the app
+  again on the new version.
+- Help > Check for updates… opens that window and checks straight away.
+  Clicking Download on an update notification opens it too.
+- Every step is written to logs/updates.log in the app's settings folder.
+
+## Settings
+
+- Customize is now Settings (also File > Settings…, Ctrl+,).
+- Settings is a fixed-size window with sections on the left: General,
+  Appearance, Notifications, Updates and Community. Changing a setting or
+  switching sections no longer moves or resizes it, and an open list is no
+  longer reset while you change something else.
+
 # AI Account Hub 1.4.0
 
 Release date: 19 December 2026

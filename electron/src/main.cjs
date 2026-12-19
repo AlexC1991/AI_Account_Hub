@@ -223,6 +223,8 @@ function activateNotification(item) {
   if (action.type === 'install-update') return updater?.install();
   if (action.type === 'download-update') {
     updater?.download();
+    openWindow();
+    send('show-update');
     return;
   }
   openWindow();
@@ -303,16 +305,18 @@ function buildMenu() {
   const item = (label, name, accelerator) => ({ label, accelerator, click: () => send(name) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'File', submenu: [item('Add account', 'add', 'Ctrl+N'), item('Reload', 'reload', 'Ctrl+R'),
-      item('Refresh all', 'refresh'), { type: 'separator' }, { role: 'quit' }] },
+      item('Refresh all', 'refresh'), { type: 'separator' }, item('Settings…', 'settings', 'Ctrl+,'),
+      { type: 'separator' }, { role: 'quit' }] },
     { label: 'Edit', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' },
       { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     { label: 'Window', submenu: [item('Accounts', 'accounts'), item('Statistics', 'statistics'),
       { id:'best-next',label:'Best Next',click:() => tray ? tray.show() : send('best') },
       { id:'tray-widget-settings',label:'Best Next widget settings…',click:() => send('tray-settings') },
       { role: 'minimize' }, { role: 'zoom' }] },
-    { label: 'Theme', submenu: [item('Customize…', 'settings'), { type: 'separator' },
+    { label: 'Theme', submenu: [
       item('Dark', 'dark'), item('Light', 'light'), item('High contrast', 'contrast')] },
-    { label: 'Help', submenu: [item('Best next account', 'best'), item('Preferences', 'settings')] }
+    { label: 'Help', submenu: [item('Check for updates…', 'check-updates'), { type: 'separator' },
+      item('Best next account', 'best'), { label: 'About AI Account Hub ' + app.getVersion(), enabled: false }] }
   ]));
 }
 
@@ -489,7 +493,8 @@ function wire() {
     return { ok:true, data:notifications?.history() || [] };
   });
   handle('updates', async (request) => {
-    if (request === 'check') await updater?.check(true);
+    // The update window shows the result itself, so a check from it raises no Windows card.
+    if (request === 'check') await updater?.check(false);
     if (request === 'install') updater?.install();
     if (request === 'download') await updater?.download();
     return { ok:true, data:updater?.status() };

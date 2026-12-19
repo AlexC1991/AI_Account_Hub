@@ -4,6 +4,7 @@ import { Statistics } from './statistics.js';
 import { TraySettings } from './tray-settings.js';
 import { NotificationSettings } from './notification-settings.js';
 import { NotificationFeed } from './notification-feed.js';
+import { UpdateView } from './update-view.js';
 import { resolveAppearance } from './appearance.cjs';
 
 const paletteRoles = {
@@ -20,6 +21,7 @@ class Hub {
     this.accounts = new Accounts(this);
     this.statistics = new Statistics(this);
     this.traySettings = new TraySettings(this);
+    this.updates = new UpdateView(this);
     this.notificationSettings = new NotificationSettings(this);
     this.notificationFeed = new NotificationFeed(this);
     $('nav-accounts').onclick = () => this.navigate('accounts');
@@ -27,7 +29,11 @@ class Hub {
     $('reload').onclick = () => this.reload();
     $('refresh-all').onclick = () => this.accounts.run('refresh',true);
     $('auto-refresh').onclick = () => this.setPreferences({autoRefresh:!this.preferences.autoRefresh});
-    $('customize').onclick = () => this.menu('settings');
+    $('customize').onclick = () => this.openSettings();
+    $('settings-dialog').querySelector('.settings-nav').onclick = (event) => {
+      const button = event.target.closest('[data-settings-page]');
+      if (button) this.showSettingsPage(button.dataset.settingsPage);
+    };
     $('customize-tray').onclick = () => this.menu('tray-settings');
     $('pref-palette').onchange = (event) => this.setPreferences({palette:event.target.value});
     $('pref-theme').onchange = (event) => this.setPreferences({theme:event.target.value});
@@ -203,16 +209,41 @@ class Hub {
       if (tones?.[role]) root.style.setProperty('--' + property, tones[role]);
       else root.style.removeProperty('--' + property);
     }
+    // Lists are rebuilt only when their choices change, so an open list is never reset under the pointer.
     const picker = $('pref-palette');
-    picker.replaceChildren(new Option(name ? 'Follow Python app · ' + name : 'Follow Python app','hub'),
-      ...Object.keys(palettes).map((title) => new Option(title,title)));
+    const choices = [[name ? 'Follow Python app · ' + name : 'Follow Python app','hub'],
+      ...Object.keys(palettes).map((title) => [title,title])];
+    if (picker.dataset.choices !== JSON.stringify(choices)) {
+      picker.replaceChildren(...choices.map(([text,value]) => new Option(text,value)));
+      picker.dataset.choices = JSON.stringify(choices);
+    }
     picker.value = palette;
     picker.disabled = theme === 'contrast';
     $('pref-theme').value = pref.theme;
     const cards = $('pref-cards');
-    cards.replaceChildren(...[...$('account-view').options].map((option) => new Option(option.text,option.value)));
+    const views = JSON.stringify([...$('account-view').options].map((option) => [option.text,option.value]));
+    if (cards.dataset.choices !== views) {
+      cards.replaceChildren(...[...$('account-view').options].map((option) => new Option(option.text,option.value)));
+      cards.dataset.choices = views;
+    }
     cards.value = $('account-view').value;
     $('pref-calendar').value = pref.calendar;
+  }
+
+  openSettings(page) {
+    if (page) this.showSettingsPage(page);
+    if (!$('settings-dialog').open) $('settings-dialog').showModal();
+  }
+
+  showSettingsPage(page) {
+    const dialog = $('settings-dialog');
+    for (const button of dialog.querySelectorAll('[data-settings-page]')) {
+      if (button.dataset.settingsPage === page) button.setAttribute('aria-current','page');
+      else button.removeAttribute('aria-current');
+    }
+    for (const section of dialog.querySelectorAll('.settings-page')) section.hidden = section.dataset.page !== page;
+    dialog.querySelector('.settings-pages').scrollTop = 0;
+    if (page === 'notifications') this.notificationSettings.loadHistory();
   }
 
   renderPreferences() {
@@ -266,7 +297,9 @@ class Hub {
       'tray-auto-off': () => this.setPreferences({autoRefresh:false}),
       accounts: () => this.navigate('accounts'),
       statistics: () => this.navigate('statistics'),
-      settings: () => $('settings-dialog').showModal(),
+      settings: () => this.openSettings(),
+      'check-updates': () => this.updates.open(),
+      'show-update': () => this.updates.open(false),
       dark: () => this.setPreferences({theme:'dark'}),
       light: () => this.setPreferences({theme:'light'}),
       contrast: () => this.setPreferences({theme:'contrast'})
