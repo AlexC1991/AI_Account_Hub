@@ -23,7 +23,8 @@ function cleanAction(action) {
   return id ? {type:action.type, id} : {type:action.type};
 }
 
-function createNotificationCenter({userData, icon, demo, anchor, theme, settings, onActivate, onAction, onHistory, refreshAccount}) {
+function createNotificationCenter({userData, icon, demo, anchor, theme, settings, onActivate, onAction, onHistory, refreshAccount,
+  keep = () => true}) {
   const monitor = new NotificationMonitor(settings());
   const snoozed = new Map();
   const runAction = (action, item) => {
@@ -43,19 +44,32 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
   fs.readFile(historyFile, 'utf8').then((text) => {
     const saved = JSON.parse(text);
     if (Array.isArray(saved)) history = saved.slice(0, HISTORY_LIMIT).concat(history).slice(0, HISTORY_LIMIT);
+    prune();
   }).catch(() => {});
+
+  function save() {
+    const content = JSON.stringify(history);
+    historyWrite = historyWrite.then(() => fs.writeFile(historyFile, content)).catch(() => {});
+    onHistory?.();
+  }
+
+  /** Drops entries that no longer apply, such as an update card for a version that is now installed. */
+  function prune() {
+    const kept = history.filter((entry) => keep(entry));
+    if (kept.length === history.length) return;
+    history = kept;
+    save();
+  }
 
   function remember(item) {
     // `card` keeps everything the sidebar needs to draw the same card again.
-    const card = {title:item.title, message:item.message, kind:item.kind, provider:item.provider || '',
+    const card = {key:item.key || '', title:item.title, message:item.message, kind:item.kind, provider:item.provider || '',
       providerLabel:item.providerLabel || '', accountName:item.accountName || '', profileId:item.profileId || '',
       valueText:item.valueText || '', meta:item.meta || '', status:item.status || '', plan:item.plan || '',
       windows:item.windows || null, next:item.next || null, buttons:Array.isArray(item.buttons) ? item.buttons.slice(0, 2) : []};
     history = [{at:new Date().toISOString(), title:item.title, message:item.message, kind:item.kind,
       account:item.accountName || '', provider:item.providerLabel || '', delivered:item.delivered, card}, ...history].slice(0, HISTORY_LIMIT);
-    const content = JSON.stringify(history);
-    historyWrite = historyWrite.then(() => fs.writeFile(historyFile, content)).catch(() => {});
-    onHistory?.();
+    save();
   }
 
   function native(item) {
@@ -154,6 +168,14 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
       runAction(action, null);
     },
     history:() => history,
+    prune,
+    /** Removes one entry, named by its time: Later on a card in the sidebar. */
+    forget(at) {
+      const kept = history.filter((entry) => entry.at !== at);
+      if (kept.length === history.length) return;
+      history = kept;
+      save();
+    },
     clearHistory() {
       history = [];
       historyWrite = historyWrite.then(() => fs.writeFile(historyFile, '[]')).catch(() => {});

@@ -233,6 +233,8 @@ class Hub {
   openSettings(page) {
     if (page) this.showSettingsPage(page);
     if (!$('settings-dialog').open) $('settings-dialog').showModal();
+    // Focus the section that is showing, so the focus ring never sits on a different one.
+    $('settings-dialog').querySelector('[data-settings-page][aria-current="page"]')?.focus();
   }
 
   showSettingsPage(page) {
