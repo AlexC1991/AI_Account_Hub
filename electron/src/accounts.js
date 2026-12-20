@@ -403,7 +403,7 @@ export class Accounts {
     const detail = $('account-detail');
     for (const key of ['edit-account','rename-account','remove-account']) $(key).disabled = !profile || demo;
     $('add-account').disabled = demo;
-    $('refresh-detail').setAttribute('aria-disabled', demo || Boolean(this.working) || !this.hub.data.profiles.length);
+    $('refresh-detail').setAttribute('aria-disabled', demo || Boolean(this.refreshing) || !this.hub.data.profiles.length);
     const profiles = profile ? [profile] : this.dashboardProfiles();
     const history = this.history(profiles);
     const all = totals(history);
@@ -491,7 +491,7 @@ export class Accounts {
         tooltip = claudeCliTooltip;
       }
       return '<button type="button" data-action="' + name + '" class="' + style + '"' +
-        (disabled ? ' disabled' : this.working || this.hub.data.demo ? ' aria-disabled="true"' : '') +
+        (disabled ? ' disabled' : this[this.lane(name)] || this.hub.data.demo ? ' aria-disabled="true"' : '') +
         (tooltip ? ' title="' + esc(tooltip) + '" aria-description="' + esc(tooltip) + '"' : '') + '>' + text + '</button>';
     };
     const groups = accountActionGroups.map(([title,specs]) => {
@@ -507,7 +507,7 @@ export class Accounts {
         '" role="menuitem" tabindex="-1"' + (index === 0 ? ' autofocus' : '') + '>' + esc(label) + '</button>').join('') +
       '</div>' : '';
     return '<div class="account-action-panel" data-profile-id="' + esc(profile.id) + '"' +
-      (this.working ? ' data-busy' : '') + '>' + groups + menu + '</div>';
+      (this.acting ? ' data-busy' : '') + '>' + groups + menu + '</div>';
   }
 
   onlineMenuKeys(event) {
@@ -691,7 +691,7 @@ export class Accounts {
           message:'Claude Desktop will restart so you can sign in with the account you want to link.',accept:'Restart and sign in'});
         if (!result.confirmed) return;
       }
-      if (signIn && this.working) throw new Error('Wait for the current account action to finish, then try again.');
+      if (signIn && this.acting) throw new Error('Wait for the current account action to finish, then try again.');
       const result = await this.hub.request('save-profile', {
         id: editing?.id, name, provider, hidden: fields.hidden.checked,
         workspace: fields.workspace.value, codexHome: fields.codexHome.value, claudeProfileType: fields.claudeProfileType.value,
@@ -737,14 +737,21 @@ export class Accounts {
     this.hub.notice('Account unlinked.');
   }
 
+  /**
+   * Refreshes and other account actions run in separate lanes, as in the Python app: a refresh never
+   * locks Open Desktop, sign-in and the rest, and an action never stops the refresh checks.
+   */
+  get working() { return Boolean(this.refreshing || this.acting); }
+  lane(key) { return key === 'refresh' ? 'refreshing' : 'acting'; }
+
   /** Re-read Codex accounts whose reset is waiting for its one-minute confirmation (Python does this every tick). */
   async verifyRollovers() {
-    if (this.working || this.hub.data.demo) return false;
+    if (this.refreshing || this.hub.data.demo) return false;
     const now = Date.now();
     const due = this.hub.data.profiles.filter((row) => row.provider === 'codex' && row.rolloverDueUtc &&
       !(Date.parse(row.rolloverDueUtc) > now));
     if (!due.length) return false;
-    this.working = true;
+    this.refreshing = true;
     $('refresh-all').disabled = true;
     this.appendLog(['Verifying Codex limit reset: ' + due.map((row) => row.name).join(', ')]);
     try {
@@ -756,8 +763,8 @@ export class Accounts {
     } catch (error) {
       this.appendLog([error.message]);
     } finally {
-      this.working = false;
-      await window.hub.trayActionComplete();
+      this.refreshing = false;
+      await window.hub.trayActionComplete('refresh');
       $('refresh-all').disabled = this.hub.data.demo;
       this.renderDetail();
     }
@@ -765,14 +772,15 @@ export class Accounts {
   }
 
   async run(key, all = false, includeHidden = all, row = this.profile()) {
-    if ((!row && !all) || this.hub.data.demo || this.working) return;
+    const lane = this.lane(key);
+    if ((!row && !all) || this.hub.data.demo || this[lane]) return;
     if (['use_reset','restore','logout'].includes(key)) {
       const messages = { use_reset:'Redeem one live Codex reset credit for this account?', restore:'Restore the saved default Codex login?', logout:'Sign this account out of the provider?' };
       const result = await window.hub.confirm({ title:'Confirm account action', message:messages[key], accept:'Continue' });
-      if (!result.confirmed || this.working) return;
+      if (!result.confirmed || this[lane]) return;
     }
-    this.working = true;
-    $('refresh-all').disabled = true;
+    this[lane] = true;
+    if (lane === 'refreshing') $('refresh-all').disabled = true;
     this.renderDetail();
     const started = new Date().toISOString();
     const message = key === 'refresh' ? all ? 'Refreshing all accounts…' : 'Refreshing ' + row.name + '…' :
@@ -798,9 +806,9 @@ export class Accounts {
       this.appendLog([error.message]);
       this.hub.notice('The account action failed. See the activity log.',true);
     } finally {
-      this.working = false;
-      await window.hub.trayActionComplete();
-      $('refresh-all').disabled = this.hub.data.demo;
+      this[lane] = false;
+      await window.hub.trayActionComplete(key === 'refresh' ? 'refresh' : 'action');
+      $('refresh-all').disabled = this.hub.data.demo || Boolean(this.refreshing);
       this.renderDetail();
     }
   }
@@ -814,7 +822,7 @@ export class Accounts {
         this.appendLog(['Timed out waiting for Claude Desktop login.']);
         return;
       }
-      if (!this.working) {
+      if (!this.acting) {
         try {
           const outcome = await this.hub.request('desktop-capture',{id,since});
           if (outcome.message && outcome.message !== lastMessage) {

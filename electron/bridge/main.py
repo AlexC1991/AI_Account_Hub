@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import copy
 import json
 import os
 from pathlib import Path
@@ -666,7 +667,10 @@ def action_request(request: dict, report=None) -> dict:
         name = profile_display_name(row)
         if report and action == "refresh":
             report(f"Refreshing {name}…")
-        original = dict(row)
+        # A deep copy: the Codex reset check changes its record (codexRolloverCandidates) in place,
+        # and a shallow copy would hide that change, so it was never saved and every re-check
+        # started again from the first sighting.
+        original = copy.deepcopy(row)
         try:
             ok, message = apply_action(row, action, rows, report)
         except Exception as error:

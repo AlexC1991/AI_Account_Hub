@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('hub', {
   onUpdateStatus: (callback) => ipcRenderer.on('update-status', (_event, status) => callback(status)),
   preferences: (request = null) => ipcRenderer.invoke('preferences', request),
   revealWindow: () => ipcRenderer.invoke('reveal-window'),
-  trayActionComplete: () => ipcRenderer.invoke('tray-action-complete'),
+  trayActionComplete: (kind) => ipcRenderer.invoke('tray-action-complete', kind),
   export: (request) => ipcRenderer.invoke('export', request),
   onActivity: (callback) => ipcRenderer.on('provider-activity', (_event, message) => callback(message)),
   onSessionProgress: (callback) => ipcRenderer.on('session-progress', (_event, message) => callback(message)),

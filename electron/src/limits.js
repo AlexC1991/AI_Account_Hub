@@ -108,7 +108,7 @@ function meterButton(meter, selected) {
 }
 
 function accountCard(stats, {account,list}, selected) {
-  const working = stats.hub.data.demo || stats.hub.accounts.working;
+  const working = stats.hub.data.demo || Boolean(stats.hub.accounts.refreshing);
   const body = list.length ? list.map((meter) => meterButton(meter,meter === selected)).join('') :
     '<p class="caption">No allowance reading yet. Refresh this account to read it.</p>';
   return '<article class="card allowance-card"><div class="between"><h3>' + label(account.provider,account.name) + '</h3>' +
