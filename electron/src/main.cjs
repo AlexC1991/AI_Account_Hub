@@ -35,6 +35,7 @@ let notifications;
 let updater;
 let pending = Promise.resolve();
 let analyticsPending = Promise.resolve();
+let actionPending = Promise.resolve();
 let sessionsPending = Promise.resolve();
 const sessionWorkers = new Set();
 let preferencesWrite = Promise.resolve();
@@ -138,6 +139,15 @@ function runBackend(request, onMessage) {
   if (request.command === 'stats' || request.command === 'community-preview') {
     const task = analyticsPending.then(execute);
     analyticsPending = task.catch(() => {});
+    return task;
+  }
+  // Reads never wait: profiles.json is written atomically, so a read during a refresh sees a whole file.
+  if (request.command === 'read') return execute();
+  // Account actions other than refresh (Open Desktop, sign-in, status…) get their own lane, as in the
+  // Python app, so a long refresh never holds them up. Each run saves only the fields it changed.
+  if (request.command === 'action' && request.action !== 'refresh') {
+    const task = actionPending.then(execute);
+    actionPending = task.catch(() => {});
     return task;
   }
   const task = pending.then(execute);
@@ -367,7 +377,7 @@ function wire() {
     const refreshing = request.command === 'action' && request.action === 'refresh';
     if (mutable) writes += 1;
     const accountAction = request.command === 'action';
-    if (accountAction) tray?.update({busy:true,refreshing});
+    if (accountAction) tray?.update(refreshing ? {refreshing:true} : {busy:true});
     try {
       if (request.command === 'community-disable') {
         preferences.communitySharing = false;
@@ -491,7 +501,10 @@ function wire() {
     return { ok: true, data: snapshot };
   });
   handle('reveal-window', () => { openWindow(); return {ok:true}; });
-  handle('tray-action-complete', () => { tray?.update({busy:false,refreshing:false}); return {ok:true}; });
+  handle('tray-action-complete', (kind) => {
+    tray?.update(kind === 'refresh' ? {refreshing:false} : kind === 'action' ? {busy:false} : {busy:false,refreshing:false});
+    return {ok:true};
+  });
   handle('notify', async (request) => {
     if (request?.test === true) return { ok:true, shown:notifications?.test() ?? false };
     const kind = ['info','success','warning','danger'].includes(request?.kind) ? request.kind : 'info';

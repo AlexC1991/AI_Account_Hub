@@ -37,7 +37,7 @@ function createTray({icon, demo, openDashboard, openAccount, refresh, readProfil
     }
   }
   const refreshAccounts = () => {
-    if (state.demo || state.refreshing || state.busy || !state.profiles.length) return;
+    if (state.demo || state.refreshing || !state.profiles.length) return;
     refresh();
   };
   const restore = () => {
@@ -126,7 +126,7 @@ function createTray({icon, demo, openDashboard, openAccount, refresh, readProfil
     const lines = ranked.map((row) => ({id:row.id,label:menuLine(row).replaceAll('&','&&'),
       enabled:row.state === 'ready' && !demo && !state.busy}));
     const auto = Boolean(state.preferences?.autoRefresh) && !demo;
-    const canRefresh = !demo && !state.refreshing && !state.busy && state.profiles.length > 0;
+    const canRefresh = !demo && !state.refreshing && state.profiles.length > 0;
     const key = JSON.stringify([best,lines,auto,canRefresh]);
     if (key === menuKey) return;
     menuKey = key;

@@ -101,7 +101,7 @@ class Hub {
       this.data = await this.request('read');
       this.dataReady = true;
       $('edition').textContent = this.data.demo ? 'Demo workspace · Sample data' : 'Accounts, limits and usage history';
-      $('refresh-all').disabled = this.data.demo || this.accounts.working;
+      $('refresh-all').disabled = this.data.demo || Boolean(this.accounts.refreshing);
       this.accounts.render();
       this.renderAppearance();
       this.statistics.accountsReloaded(scan);
@@ -327,19 +327,19 @@ class Hub {
   async loginFromNotification(id) {
     await this.openNotificationAccount(id);
     const account = this.data.profiles.find((row) => row.id === id && !row.hidden);
-    if (!account || this.data.demo || this.accounts.working) return;
+    if (!account || this.data.demo || this.accounts.acting) return;
     this.accounts.run('login',false,false,account).catch(() => {});
   }
 
   /** A reset timer fired: read that account again so the dashboard catches up. */
   refreshAfterReset(id) {
     const account = this.data.profiles.find((row) => row.id === id && !row.hidden);
-    if (!account || this.data.demo || this.accounts.working) return;
+    if (!account || this.data.demo || this.accounts.refreshing) return;
     this.accounts.run('refresh',false,false,account).catch(() => {});
   }
 
   async openTrayAccount(id) {
-    if (this.accounts.working || this.data.demo) return;
+    if (this.accounts.acting || this.data.demo) return;
     const findAccount = () => this.data.profiles.find((row) => row.id === id && !row.hidden);
     if (!findAccount()) {
       try { await this.reload({scan:false}); }

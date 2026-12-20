@@ -1,3 +1,18 @@
+# AI Account Hub 1.4.5
+
+Release date: 20 December 2026
+
+Installed (Electron) app only. The Python app stays at 1.4.0.
+
+- Codex reset checks now work as in the Python app. Codex can briefly report a
+  limit as reset when it isn't, so a reset only counts once a second reading a
+  minute later agrees. The installed app lost the first reading between checks,
+  so accounts stayed on "Verifying Codex reset" indefinitely. It now keeps it,
+  and a reset is confirmed (or the limit kept) about a minute later.
+- Open Desktop, sign-in and the other account buttons work while a refresh or
+  reset check is running, as in the Python app. Only Refresh waits for the
+  refresh in progress.
+
 # AI Account Hub 1.4.4
 
 Release date: 20 December 2026

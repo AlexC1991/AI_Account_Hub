@@ -160,7 +160,7 @@ export class Statistics {
       const refresh = event.target.closest('[data-refresh-quota]');
       if (refresh) {
         const account = this.accounts().find((row) => row.id === refresh.dataset.refreshQuota);
-        if (!account || this.hub.accounts.working) return;
+        if (!account || this.hub.accounts.refreshing) return;
         refresh.disabled = true;
         this.hub.accounts.run('refresh',false,false,account).finally(() => this.render());
         return;

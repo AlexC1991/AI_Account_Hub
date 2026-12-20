@@ -88,7 +88,7 @@ function render(state) {
       available + ' ready | ' + ranked.length + (ranked.length === 1 ? ' account' : ' accounts');
   if ($('tray-status').textContent !== summary) $('tray-status').textContent = summary;
   $('tray-refresh').hidden = !widget.trayShowRefresh;
-  $('tray-refresh').disabled = state.demo || state.busy || state.refreshing || !state.profiles.length;
+  $('tray-refresh').disabled = state.demo || state.refreshing || !state.profiles.length;
   $('tray-footer').hidden = !widget.trayShowDashboard;
   const content = (current ? hero(current,widget,state.demo || state.busy) : emptyHero(state,widget)) +
     (alternatives.length ? '<section aria-label="Next options"><h2 class="tray-options-heading">Next options</h2>' +
