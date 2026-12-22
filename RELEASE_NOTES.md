@@ -1,3 +1,20 @@
+# AI Account Hub 1.4.6
+
+Release date: 23 December 2026
+
+Installed (Electron) app. The Python app's source gets the same "ready again"
+rule; its version stays at 1.4.0.
+
+- Each reset now gives one notification, once a reading shows usage is really
+  back. Before, a "limit reset" card came from a timer before anything had been
+  checked, and "Account ready again" could follow twice, once still at 0%.
+- At a reset the app reads the account quietly, and checks again about 2 and 6
+  minutes later if the provider still reports the old usage.
+- No "ready again" while another limit is used up, such as a 5-hour reset with
+  no weekly usage left.
+- Settings: "The moment a limit is due to reset" is gone along with its card.
+  The optional notice 10 minutes before a reset stays.
+
 # AI Account Hub 1.4.5
 
 Release date: 20 December 2026

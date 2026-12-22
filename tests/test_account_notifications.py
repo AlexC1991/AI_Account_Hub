@@ -105,6 +105,49 @@ def test_reset_and_ready_transition_are_combined_for_any_account(monkeypatch) ->
     assert "weekly usage is back to 95% left" in events[0].message
 
 
+def _titles(events) -> list[str]:
+    return [event.title for event in events]
+
+
+def test_reset_gives_one_card_once_a_reading_shows_usage_is_back(monkeypatch) -> None:
+    monkeypatch.setattr(data, "account_state", lambda profile: profile["testState"])
+    monitor = AccountNotificationMonitor()
+    active = {"codex:test"}
+
+    monitor.evaluate([_profile(state="not_ready", session_used=100)], active)
+    # The reset time passed, but the provider still answers with the old reading.
+    assert monitor.evaluate([_profile(state="ready", session_used=100)], active) == []
+    assert monitor.evaluate([_profile(state="checking", session_used=100)], active) == []
+    events = monitor.evaluate([_profile(state="ready", session_used=15)], active)
+    assert _titles(events) == ["Account ready again"]
+    assert events[0].value_text == "85%"
+    assert monitor.evaluate([_profile(state="ready", session_used=15)], active) == []
+
+
+def test_five_hour_reset_is_quiet_while_weekly_is_used_up(monkeypatch) -> None:
+    monkeypatch.setattr(data, "account_state", lambda profile: profile["testState"])
+    monitor = AccountNotificationMonitor()
+    active = {"codex:test"}
+
+    monitor.evaluate([_profile(state="not_ready", session_used=90, weekly_used=100)], active)
+    assert (
+        monitor.evaluate([_profile(state="not_ready", session_used=0, weekly_used=100)], active)
+        == []
+    )
+    events = monitor.evaluate([_profile(state="ready", session_used=0, weekly_used=0)], active)
+    assert _titles(events) == ["Account ready again"]
+
+
+def test_held_account_that_is_still_limited_gives_no_card(monkeypatch) -> None:
+    monkeypatch.setattr(data, "account_state", lambda profile: profile["testState"])
+    monitor = AccountNotificationMonitor()
+    active = {"codex:test"}
+
+    monitor.evaluate([_profile(state="not_ready", session_used=100)], active)
+    assert monitor.evaluate([_profile(state="ready", session_used=100)], active) == []
+    assert monitor.evaluate([_profile(state="not_ready", session_used=100)], active) == []
+
+
 def test_active_ready_to_not_ready_transition_warns_once(monkeypatch) -> None:
     monkeypatch.setattr(data, "account_state", lambda profile: profile["testState"])
     monitor = AccountNotificationMonitor()

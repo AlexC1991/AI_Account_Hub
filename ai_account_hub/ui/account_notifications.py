@@ -133,6 +133,9 @@ class AccountNotificationMonitor:
         self._snapshots: dict[str, _AccountSnapshot] = {}
         self._active_ids: set[str] = set()
         self._low_latches: set[tuple[str, str]] = set()
+        # Accounts that look ready before a reading shows usage is back, with
+        # the snapshot from before the reset. See _ready_event().
+        self._held_ready: dict[str, _AccountSnapshot] = {}
         self._initialized = False
 
     @property
@@ -144,6 +147,11 @@ class AccountNotificationMonitor:
         self._settings = normalize_notification_settings(settings)
         if self._settings["notificationLowThreshold"] != previous_threshold:
             self._low_latches.clear()
+        if not (
+            self._settings["notificationsEnabled"]
+            and self._settings["notificationReadyEnabled"]
+        ):
+            self._held_ready.clear()
 
     def evaluate(
         self,
@@ -183,6 +191,9 @@ class AccountNotificationMonitor:
 
         self._snapshots = current
         self._active_ids = active
+        self._held_ready = {
+            pid: held for pid, held in self._held_ready.items() if pid in current
+        }
         return notifications
 
     def _prime_low_latches(
@@ -213,42 +224,17 @@ class AccountNotificationMonitor:
         events: list[AccountNotification] = []
         active = pid in active_ids
         newly_active = active and pid not in self._active_ids
+        # An account still held was never announced as ready, so going back to
+        # "not ready" is no news either.
+        was_held = pid in self._held_ready
 
-        # A reset is inferred from a large increase in percentage left. Codex's
-        # backend guards impossible pre-reset rollovers before they reach this
-        # monitor, so this layer can stay provider-neutral.
-        reset_parts: list[str] = []
-        reset_values: list[float] = []
-        if self._did_reset(before.session_left, now.session_left, threshold):
-            reset_parts.append(f"5-hour usage is back to {now.session_left:.0f}% left")
-            reset_values.append(float(now.session_left))
-        if self._did_reset(before.weekly_left, now.weekly_left, threshold):
-            reset_parts.append(f"weekly usage is back to {now.weekly_left:.0f}% left")
-            reset_values.append(float(now.weekly_left))
-        became_ready = before.state in {"not_ready", "checking"} and now.state == "ready"
-        if self._settings["notificationReadyEnabled"] and (reset_parts or became_ready):
-            if reset_parts:
-                message = f"{'; '.join(reset_parts)}."
-            else:
-                message = "This account is ready to use again."
-            percent = max(reset_values) if reset_values else None
-            events.append(
-                AccountNotification(
-                    "Account ready again",
-                    message,
-                    "success",
-                    profile_id=pid,
-                    provider_key=now.provider_key,
-                    provider_label=now.provider_label,
-                    account_name=now.name,
-                    value_text=f"{percent:.0f}%" if percent is not None else "Ready",
-                    percent_left=percent,
-                    meta="Ready to use",
-                )
-            )
+        ready = self._ready_event(pid, before, now, threshold)
+        if ready is not None:
+            events.append(ready)
 
         reached_limit = (
             active
+            and not was_held
             and before.state == "ready"
             and now.state == "not_ready"
         )
@@ -339,6 +325,69 @@ class AccountNotificationMonitor:
                 )
 
         return events
+
+    def _ready_event(
+        self,
+        pid: str,
+        before: _AccountSnapshot,
+        now: _AccountSnapshot,
+        threshold: float,
+    ) -> AccountNotification | None:
+        """One card per reset, once a reading shows the account is usable.
+
+        An account turns "ready" as soon as its reset time passes, while the
+        saved reading can still say 0% left. A 5-hour reset also changes
+        nothing while the weekly window is used up. Both are held, and
+        announced by the first reading with usage left in every known window.
+        """
+
+        if not self._settings["notificationReadyEnabled"]:
+            return None
+        held = self._held_ready.get(pid)
+        baseline = held or before
+
+        # A reset is inferred from a large increase in percentage left. Codex's
+        # backend guards impossible pre-reset rollovers before they reach this
+        # monitor, so this layer can stay provider-neutral.
+        reset_parts: list[str] = []
+        reset_values: list[float] = []
+        for caption, previous, value in (
+            ("5-hour", baseline.session_left, now.session_left),
+            ("weekly", baseline.weekly_left, now.weekly_left),
+        ):
+            if self._did_reset(previous, value, threshold):
+                reset_parts.append(f"{caption} usage is back to {value:.0f}% left")
+                reset_values.append(float(value))
+        became_ready = before.state in {"not_ready", "checking"} and now.state == "ready"
+        if held is None and not reset_parts and not became_ready:
+            return None
+
+        used_up = any(
+            value is not None and value <= 0
+            for value in (now.session_left, now.weekly_left)
+        )
+        if now.state != "ready" or used_up:
+            self._held_ready.setdefault(pid, before)
+            return None
+
+        self._held_ready.pop(pid, None)
+        if reset_parts:
+            message = f"{'; '.join(reset_parts)}."
+        else:
+            message = "This account is ready to use again."
+        percent = max(reset_values) if reset_values else None
+        return AccountNotification(
+            "Account ready again",
+            message,
+            "success",
+            profile_id=pid,
+            provider_key=now.provider_key,
+            provider_label=now.provider_label,
+            account_name=now.name,
+            value_text=f"{percent:.0f}%" if percent is not None else "Ready",
+            percent_left=percent,
+            meta="Ready to use",
+        )
 
     @staticmethod
     def _did_reset(
