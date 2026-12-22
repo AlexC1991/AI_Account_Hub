@@ -4,7 +4,6 @@ import { $, esc, providers, dateText } from './view.js';
 const toggles = {
   'pref-account-ready':'notificationAccountReady',
   'pref-limit-reached':'notificationLimitReached',
-  'pref-reset-timers':'notificationResetTimers',
   'pref-reset-heads-up':'notificationResetHeadsUp',
   'pref-problems':'notificationProblems',
   'pref-update-notices':'notificationUpdates',
@@ -54,7 +53,6 @@ export class NotificationSettings {
     for (const element of $('notification-settings').querySelectorAll('[data-notification],[data-provider]')) {
       element.disabled = !enabled;
     }
-    $('pref-reset-heads-up').disabled = !enabled || !prefs.notificationResetTimers;
     $('pref-quiet-start').disabled = $('pref-quiet-end').disabled = !enabled || !prefs.notificationQuietHours;
     $('pref-auto-update').checked = Boolean(prefs.autoUpdate);
     $('update-version').textContent = 'Installed version ' + (prefs.appVersion || '—') + '.';

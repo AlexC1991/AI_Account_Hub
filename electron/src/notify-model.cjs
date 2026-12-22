@@ -1,13 +1,11 @@
 // Account-limit notification rules. A port of the Python AccountNotificationMonitor
 // (ai_account_hub/ui/account_notifications.py) plus the Electron-only events:
-// scheduled reset reminders, sign-in and refresh problems, and the best next account.
+// optional heads-ups before a reset, sign-in and refresh problems, and the best next account.
 const { capacity } = require('./tray-model.cjs');
 
 const THRESHOLDS = [5, 10, 15, 20, 25];
 const RESET_INCREASE = 25;
 const RECOVERY_HYSTERESIS = 5;
-// A reset announced by its timer suppresses the matching "ready again" event for this long.
-const RESET_ANNOUNCED_MS = 6 * 3600_000;
 const HEADS_UP_MS = 10 * 60_000;
 const MAX_SCHEDULE_MS = 8 * 24 * 3600_000;
 
@@ -21,7 +19,6 @@ const DEFAULTS = {
   notificationThreshold:15,
   notificationAccountReady:true,
   notificationLimitReached:true,
-  notificationResetTimers:true,
   notificationResetHeadsUp:false,
   notificationProblems:true,
   notificationUpdates:true,
@@ -173,7 +170,9 @@ class NotificationMonitor {
     this.snapshots = new Map();
     this.activeIds = new Set();
     this.lowLatches = new Set();
-    this.announcedResets = new Map();
+    // Accounts that look ready before a reading shows usage is back, with the snapshot
+    // from before the reset. See readyEvent().
+    this.heldReady = new Map();
     this.initialized = false;
   }
 
@@ -181,19 +180,16 @@ class NotificationMonitor {
     const previous = this.settings.notificationThreshold;
     this.settings = normalizeSettings(settings);
     if (this.settings.notificationThreshold !== previous) this.lowLatches.clear();
+    if (!this.settings.notifications || !this.settings.notificationAccountReady) this.heldReady.clear();
   }
 
-  /** Called when a reset timer has told the user, so the refresh that confirms it stays quiet. */
-  markReset(id, now = Date.now()) {
-    this.announcedResets.set(String(id), now);
-  }
-
-  recentlyAnnounced(id, now) {
-    const at = this.announcedResets.get(id);
-    if (at === undefined) return false;
-    if (now - at < RESET_ANNOUNCED_MS) return true;
-    this.announcedResets.delete(id);
-    return false;
+  /** True while the latest reading of a reset window is still the one from before its reset. */
+  awaitingReset(plan) {
+    const item = this.snapshots.get(plan.id);
+    if (!item || item.hidden) return false;
+    if (this.heldReady.has(plan.id) && item.state === 'ready') return true;
+    const at = plan.window === 'session' ? item.sessionReset : plan.window === 'weekly' ? item.weeklyReset : null;
+    return at === plan.at;
   }
 
   evaluate(profiles, activeIds, now = Date.now()) {
@@ -225,6 +221,7 @@ class NotificationMonitor {
     }
     this.snapshots = current;
     this.activeIds = active;
+    for (const id of this.heldReady.keys()) if (!current.has(id)) this.heldReady.delete(id);
     return events;
   }
 
@@ -234,30 +231,12 @@ class NotificationMonitor {
     const newlyActive = active && !this.activeIds.has(id);
     const settings = this.settings;
 
-    // A reset is inferred from a large rise in percentage left, as in the Python app.
-    const resetParts = [], resetValues = [];
-    if (didReset(before.session, now.session, threshold)) {
-      resetParts.push('5-hour usage is back to ' + Math.round(now.session) + '% left');
-      resetValues.push(now.session);
-    }
-    if (didReset(before.weekly, now.weekly, threshold)) {
-      resetParts.push('weekly usage is back to ' + Math.round(now.weekly) + '% left');
-      resetValues.push(now.weekly);
-    }
-    const becameReady = ['not_ready', 'checking'].includes(before.state) && now.state === 'ready';
-    if (settings.notificationAccountReady && (resetParts.length || becameReady)) {
-      const percent = resetValues.length ? Math.max(...resetValues) : null;
-      events.push(base(now, {
-        key:'ready:' + id, kind:'success', title:'Account ready again',
-        message:resetParts.length ? resetParts.join('; ') + '.' : 'This account is ready to use again.',
-        valueText:percent !== null ? Math.round(percent) + '%' : leftText(now),
-        percentLeft:percent, meta:'Ready to use', status:'Ready',
-        windows:windows(now, resetParts.map((part) => part.startsWith('5-hour') ? 'session' : 'weekly').join(',')),
-        buttons:[useDesktop(id), open(id)]
-      }));
-    }
+    // An account still held was never announced as ready, so going back to "not ready" is no news.
+    const wasHeld = this.heldReady.has(id);
+    const ready = this.readyEvent(id, before, now, threshold);
+    if (ready) events.push(ready);
 
-    const reachedLimit = active && before.state === 'ready' && now.state === 'not_ready';
+    const reachedLimit = active && !wasHeld && before.state === 'ready' && now.state === 'not_ready';
     if (reachedLimit && settings.notificationLimitReached) {
       const limitNext = bestNext(all, id);
       events.push(base(now, {
@@ -323,6 +302,43 @@ class NotificationMonitor {
     }
     return events;
   }
+
+  /**
+   * One card per reset, once a reading shows the account is usable (as in the Python app).
+   * An account turns "ready" as soon as its reset time passes, while the saved reading can
+   * still say 0% left, and a 5-hour reset changes nothing while the weekly window is used up.
+   * Both are held, and announced by the first reading with usage left in every known window.
+   */
+  readyEvent(id, before, now, threshold) {
+    if (!this.settings.notificationAccountReady) return null;
+    const held = this.heldReady.get(id);
+    const baseline = held || before;
+    // A reset is inferred from a large rise in percentage left, as in the Python app.
+    const parts = [], values = [], hot = [];
+    for (const [label, caption] of [['session', '5-hour'], ['weekly', 'weekly']]) {
+      if (!didReset(baseline[label], now[label], threshold)) continue;
+      parts.push(caption + ' usage is back to ' + Math.round(now[label]) + '% left');
+      values.push(now[label]);
+      hot.push(label);
+    }
+    const becameReady = ['not_ready', 'checking'].includes(before.state) && now.state === 'ready';
+    if (!held && !parts.length && !becameReady) return null;
+    const usedUp = [now.session, now.weekly].some((left) => left !== null && left <= 0);
+    if (now.state !== 'ready' || usedUp) {
+      if (!held) this.heldReady.set(id, before);
+      return null;
+    }
+    this.heldReady.delete(id);
+    const percent = values.length ? Math.max(...values) : null;
+    return base(now, {
+      key:'ready:' + id, kind:'success', title:'Account ready again',
+      message:parts.length ? parts.join('; ') + '.' : 'This account is ready to use again.',
+      valueText:percent !== null ? Math.round(percent) + '%' : leftText(now),
+      percentLeft:percent, meta:'Ready to use', status:'Ready',
+      windows:windows(now, hot.join(',')),
+      buttons:[useDesktop(id), open(id)]
+    });
+  }
 }
 
 function didReset(before, after, threshold) {
@@ -357,30 +373,20 @@ function plannedResets(profiles, settings, now = Date.now()) {
   return plans;
 }
 
-function resetNotification(plan, headsUp, now = Date.now()) {
+/** The optional "resets soon" card. The reset itself has no card of its own: a reading confirms it first. */
+function headsUpNotification(plan, now = Date.now()) {
   const label = {session:'5-hour limit', weekly:'Weekly limit', timer:'Session timer'}[plan.window];
   const item = plan.account;
-  if (headsUp) {
-    return base(item, {
-      key:'heads-up:' + plan.key, kind:'info', title:label + ' resets soon',
-      message:(plan.estimated ? 'The estimated reset' : 'The reset') + ' is ' + (untilText(plan.at, now) || 'moments') + ' away.',
-      valueText:leftText(item, plan.window), meta:'Get ready to switch back', status:'Soon',
-      windows:windows(item, plan.window === 'session' ? 'session' : plan.window === 'weekly' ? 'weekly' : ''),
-      buttons:[open(item.id)]
-    });
-  }
   return base(item, {
-    key:'reset:' + plan.key, kind:'success',
-    title:plan.window === 'timer' ? 'Session timer finished' : label + ' reset',
-    message:plan.estimated ? 'The estimated weekly reset has passed. Refreshing to confirm.' :
-      'Usage should be available again. Refreshing to confirm.',
-    valueText:leftText(item, plan.window), percentLeft:100, meta:'Just now', status:'Reset',
+    key:'heads-up:' + plan.key, kind:'info', title:label + ' resets soon',
+    message:(plan.estimated ? 'The estimated reset' : 'The reset') + ' is ' + (untilText(plan.at, now) || 'moments') + ' away.',
+    valueText:leftText(item, plan.window), meta:'Get ready to switch back', status:'Soon',
     windows:windows(item, plan.window === 'session' ? 'session' : plan.window === 'weekly' ? 'weekly' : ''),
-    buttons:[useDesktop(item.id), open(item.id)]
+    buttons:[open(item.id)]
   });
 }
 
 module.exports = {
   THRESHOLDS, DEFAULTS, PROVIDERS, HEADS_UP_MS, normalizeSettings, inQuietHours, untilText, countdownText,
-  NotificationMonitor, plannedResets, resetNotification
+  NotificationMonitor, plannedResets, headsUpNotification
 };

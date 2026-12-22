@@ -2,7 +2,7 @@
 // Run: node electron/scripts/verify_notifications.cjs
 const assert = require('node:assert/strict');
 const {
-  NotificationMonitor, normalizeSettings, plannedResets, resetNotification, inQuietHours, untilText, countdownText
+  NotificationMonitor, normalizeSettings, plannedResets, headsUpNotification, inQuietHours, untilText, countdownText
 } = require('../src/notify-model.cjs');
 
 const profile = ({id = 'codex:test', state = 'ready', weekly = 50, session = 50, ...rest} = {}) => ({
@@ -87,9 +87,40 @@ test('becoming ready always notifies, as in Python, with no bar when no percenta
   assert.equal(ready.valueText, '50%', 'the value is the usage left, never a word');
   assert.equal(ready.percentLeft, null);
   assert.equal(ready.providerLabel, 'Codex');
-  monitor.evaluate([profile({state:'not_ready'})], []);
-  monitor.markReset('codex:test');
-  assert.equal(monitor.evaluate([profile({state:'ready'})], []).length, 1);
+});
+
+test('a reset gives one card, only once a reading shows usage is back', () => {
+  const monitor = new NotificationMonitor({});
+  const at = '2026-12-21T00:25:40Z';
+  monitor.evaluate([profile({state:'not_ready', session:100, shortLimitResetUtc:at})], ['codex:test']);
+  const plan = {id:'codex:test', window:'session', at:Date.parse(at)};
+  // The reset time passes, but the provider still answers with the old reading.
+  const stale = profile({state:'ready', session:100, shortLimitResetUtc:at});
+  assert.deepEqual(monitor.evaluate([stale], ['codex:test']), []);
+  assert.deepEqual(monitor.evaluate([stale], ['codex:test']), []);
+  assert.equal(monitor.awaitingReset(plan), true);
+  const back = profile({state:'ready', session:15, shortLimitResetUtc:'2026-12-21T05:26:00Z'});
+  const events = monitor.evaluate([back], ['codex:test']);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].message, '5-hour usage is back to 85% left.');
+  assert.equal(monitor.awaitingReset(plan), false);
+  assert.deepEqual(monitor.evaluate([back], ['codex:test']), []);
+});
+
+test('a 5-hour reset stays quiet while the weekly limit is used up', () => {
+  const monitor = new NotificationMonitor({});
+  monitor.evaluate([profile({state:'not_ready', session:90, weekly:100})], ['codex:test']);
+  assert.deepEqual(monitor.evaluate([profile({state:'not_ready', session:0, weekly:100})], ['codex:test']), []);
+  const events = monitor.evaluate([profile({state:'ready', session:0, weekly:0})], ['codex:test']);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].title, 'Account ready again');
+});
+
+test('a held account that is still limited gives no card at all', () => {
+  const monitor = new NotificationMonitor({});
+  monitor.evaluate([profile({state:'not_ready', session:100})], ['codex:test']);
+  assert.deepEqual(monitor.evaluate([profile({state:'ready', session:100})], ['codex:test']), []);
+  assert.deepEqual(monitor.evaluate([profile({state:'not_ready', session:100})], ['codex:test']), []);
 });
 
 test('settings switches turn each event off', () => {
@@ -128,10 +159,7 @@ test('reset reminders are planned for low or waiting windows only', () => {
     profile({id:'d', session:95, shortLimitResetUtc:'2026-12-13T09:00:00Z'})
   ], settings, now);
   assert.deepEqual(plans.map((plan) => plan.id + ':' + plan.window), ['a:session', 'c:weekly']);
-  const reset = resetNotification(plans[0], false, now);
-  assert.equal(reset.title, '5-hour limit reset');
-  assert.equal(reset.kind, 'success');
-  assert.equal(resetNotification(plans[0], true, now).title, '5-hour limit resets soon');
+  assert.equal(headsUpNotification(plans[0], now).title, '5-hour limit resets soon');
 });
 
 test('settings normalise like the Python dialog', () => {

@@ -5,12 +5,14 @@ const { Notification } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
-  NotificationMonitor, normalizeSettings, inQuietHours, plannedResets, resetNotification, HEADS_UP_MS
+  NotificationMonitor, normalizeSettings, inQuietHours, plannedResets, headsUpNotification, HEADS_UP_MS
 } = require('./notify-model.cjs');
 const { createSignalRail } = require('./signal-rail.cjs');
 
 const HISTORY_LIMIT = 50;
 const REPEAT_COOLDOWN_MS = 10 * 60_000;
+// Reads after a reset, until one shows the new window: providers can report the old one for a while.
+const RESET_READS_MS = [5_000, 2 * 60_000, 6 * 60_000];
 
 const SNOOZE_MS = 3600_000;
 const ACTION_TYPES = new Set(['account', 'open', 'desktop', 'login', 'refresh', 'snooze', 'dismiss', 'download-update', 'install-update']);
@@ -38,6 +40,7 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
   const historyFile = path.join(userData, 'notification-history.json');
   const recent = new Map();
   const timers = new Map();
+  const resetReads = new Map();
   let history = [];
   let historyWrite = Promise.resolve();
 
@@ -119,24 +122,31 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
     return shown;
   }
 
+  /** A limit's reset time has come: read the account again, quietly. The reading decides on a card. */
+  function readAfterReset(plan, attempt = 0) {
+    if (attempt && !monitor.awaitingReset(plan)) return resetReads.delete(plan.key);
+    refreshAccount?.(plan.id);
+    if (attempt + 1 >= RESET_READS_MS.length) return resetReads.delete(plan.key);
+    resetReads.set(plan.key, setTimeout(() => readAfterReset(plan, attempt + 1),
+      RESET_READS_MS[attempt + 1] - RESET_READS_MS[attempt]));
+  }
+
   function schedule(profiles) {
     const current = normalizeSettings(settings());
-    const plans = current.notifications && current.notificationResetTimers && !demo ? plannedResets(profiles, current) : [];
+    const plans = current.notifications && !demo ? plannedResets(profiles, current) : [];
     const wanted = new Set();
     for (const plan of plans) {
       wanted.add(plan.key);
-      if (timers.has(plan.key)) continue;
+      if (timers.has(plan.key) || resetReads.has(plan.key)) continue;
       const handles = [];
       const now = Date.now();
       if (current.notificationResetHeadsUp && plan.at - now > HEADS_UP_MS + 30_000) {
-        handles.push(setTimeout(() => deliver(resetNotification(plan, true)), plan.at - now - HEADS_UP_MS));
+        handles.push(setTimeout(() => deliver(headsUpNotification(plan)), plan.at - now - HEADS_UP_MS));
       }
       handles.push(setTimeout(() => {
         timers.delete(plan.key);
-        monitor.markReset(plan.id);
-        deliver(resetNotification(plan, false));
-        refreshAccount?.(plan.id);
-      }, plan.at - now + 5_000));
+        readAfterReset(plan);
+      }, plan.at - now + RESET_READS_MS[0]));
       timers.set(plan.key, handles);
     }
     for (const [key, handles] of timers) {
