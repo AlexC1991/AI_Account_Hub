@@ -41,6 +41,7 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
   const recent = new Map();
   const timers = new Map();
   const resetReads = new Map();
+  let latestPlans = new Map();
   let history = [];
   let historyWrite = Promise.resolve();
 
@@ -135,13 +136,17 @@ function createNotificationCenter({userData, icon, demo, anchor, theme, settings
     const current = normalizeSettings(settings());
     const plans = current.notifications && !demo ? plannedResets(profiles, current) : [];
     const wanted = new Set();
+    latestPlans = new Map(plans.map((plan) => [plan.key, plan]));
     for (const plan of plans) {
       wanted.add(plan.key);
       if (timers.has(plan.key) || resetReads.has(plan.key)) continue;
       const handles = [];
       const now = Date.now();
       if (current.notificationResetHeadsUp && plan.at - now > HEADS_UP_MS + 30_000) {
-        handles.push(setTimeout(() => deliver(headsUpNotification(plan)), plan.at - now - HEADS_UP_MS));
+        handles.push(setTimeout(() => {
+          const latest = latestPlans.get(plan.key) || plan;
+          if (!latest.blocked) deliver(headsUpNotification(latest));
+        }, plan.at - now - HEADS_UP_MS));
       }
       handles.push(setTimeout(() => {
         timers.delete(plan.key);

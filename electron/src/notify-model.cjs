@@ -5,6 +5,8 @@ const { capacity } = require('./tray-model.cjs');
 
 const THRESHOLDS = [5, 10, 15, 20, 25];
 const RESET_INCREASE = 25;
+// Different checks in a row that must fail before a card reports a refresh problem.
+const FAILED_CHECKS = 3;
 const RECOVERY_HYSTERESIS = 5;
 const HEADS_UP_MS = 10 * 60_000;
 const MAX_SCHEDULE_MS = 8 * 24 * 3600_000;
@@ -111,6 +113,7 @@ function snapshot(row) {
     sessionReset:isoTime(row.shortLimitResetUtc),
     cooldown:isoTime(row.cooldownUntilUtc),
     readyCountdown:countdownText(row.countdown),
+    checked:String(row.lastLimitsRefreshUtc || ''),
     plan:String(row.plan || '').trim(),
     period:String(row.resetPeriod || 'weekly'),
     error:String(row.lastLimitsError || row.lastUsageError || '').trim()
@@ -173,6 +176,8 @@ class NotificationMonitor {
     // Accounts that look ready before a reading shows usage is back, with the snapshot
     // from before the reset. See readyEvent().
     this.heldReady = new Map();
+    // Accounts whose latest checks failed: how many in a row, and whether a card said so.
+    this.failures = new Map();
     this.initialized = false;
   }
 
@@ -216,13 +221,47 @@ class NotificationMonitor {
     if (this.settings.notifications) {
       for (const [id, item] of current) {
         const before = this.snapshots.get(id);
-        if (before && !item.hidden) events.push(...this.accountEvents(id, before, item, active, threshold, current, now));
+        if (!before || item.hidden) continue;
+        if (item.state === 'error') events.push(...this.failedCheck(id, item));
+        else events.push(...this.accountEvents(id, before, item, active, threshold, current, now));
       }
     }
-    this.snapshots = current;
+    // A failed check says nothing about usage, so the last real reading stays the one the
+    // next good reading is compared with. Otherwise a limit reached in between has no card.
+    const kept = new Map(current);
+    for (const [id, item] of current) {
+      if (item.state !== 'error') { this.failures.delete(id); continue; }
+      const before = this.snapshots.get(id);
+      if (before) kept.set(id, {...before, name:item.name, hidden:item.hidden});
+      if (!this.activeIds.has(id)) active.delete(id);
+    }
+    this.snapshots = kept;
     this.activeIds = active;
+    for (const id of this.failures.keys()) if (!current.has(id)) this.failures.delete(id);
     for (const id of this.heldReady.keys()) if (!current.has(id)) this.heldReady.delete(id);
     return events;
+  }
+
+  /**
+   * One failed check is usually a slow moment that the next check gets past, so it has no card.
+   * A problem that lasts for FAILED_CHECKS different checks has one, until a check works again.
+   */
+  failedCheck(id, now) {
+    if (!this.settings.notificationProblems) { this.failures.delete(id); return []; }
+    const failure = this.failures.get(id) || {count:0, checked:null, told:false};
+    this.failures.set(id, failure);
+    // The same failure is seen again by every read of the saved accounts.
+    if (failure.checked === now.checked) return [];
+    failure.checked = now.checked;
+    failure.count += 1;
+    if (failure.told || failure.count < FAILED_CHECKS) return [];
+    failure.told = true;
+    return [base(now, {
+      key:'error:' + id, kind:'warning', title:'Account refresh problem',
+      message:now.error || 'The provider reported a problem reading this account.',
+      valueText:leftText(now), meta:'See activity log', status:'Problem',
+      buttons:[{label:'Retry', primary:true, action:{type:'refresh', id}}, open(id)]
+    })];
   }
 
   accountEvents(id, before, now, activeIds, threshold, all, clock) {
@@ -283,22 +322,13 @@ class NotificationMonitor {
       }
     }
 
-    if (settings.notificationProblems && now.state !== before.state) {
-      if (now.state === 'login') {
-        events.push(base(now, {
-          key:'login:' + id, kind:'danger', title:'Sign-in needed',
-          message:'This account was signed out. Sign in again to keep tracking it.',
-          valueText:leftText(now), meta:'Open account', status:'Signed out',
-          buttons:[{label:'Sign in', primary:true, action:{type:'login', id}}, open(id)]
-        }));
-      } else if (now.state === 'error') {
-        events.push(base(now, {
-          key:'error:' + id, kind:'warning', title:'Account refresh problem',
-          message:now.error || 'The provider reported a problem reading this account.',
-          valueText:leftText(now), meta:'See activity log', status:'Problem',
-          buttons:[{label:'Retry', primary:true, action:{type:'refresh', id}}, open(id)]
-        }));
-      }
+    if (settings.notificationProblems && now.state === 'login' && before.state !== 'login') {
+      events.push(base(now, {
+        key:'login:' + id, kind:'danger', title:'Sign-in needed',
+        message:'This account was signed out. Sign in again to keep tracking it.',
+        valueText:leftText(now), meta:'Open account', status:'Signed out',
+        buttons:[{label:'Sign in', primary:true, action:{type:'login', id}}, open(id)]
+      }));
     }
     return events;
   }
@@ -363,7 +393,10 @@ function plannedResets(profiles, settings, now = Date.now()) {
     ]) {
       if (at === null || at <= now || at - now > MAX_SCHEDULE_MS) continue;
       if (!waiting && (value === null || value > threshold)) continue;
-      plans.push({key:item.id + ':' + window + ':' + at, id:item.id, window, at, estimated, account:item});
+      // A reset changes nothing while the other window is used up until later.
+      const [other, otherReset] = window === 'session' ? [item.weekly, item.weeklyReset] : [item.session, item.sessionReset];
+      const blocked = other !== null && other <= 0 && !(otherReset !== null && otherReset <= at);
+      plans.push({key:item.id + ':' + window + ':' + at, id:item.id, window, at, estimated, blocked, account:item});
     }
     if (waiting && item.cooldown && item.cooldown > now && item.cooldown - now <= MAX_SCHEDULE_MS &&
         !plans.some((plan) => plan.id === item.id && Math.abs(plan.at - item.cooldown) < 60_000)) {

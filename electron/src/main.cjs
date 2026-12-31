@@ -106,7 +106,12 @@ function runBackend(request, onMessage) {
         for (const line of lines) {
           try {
             const message = JSON.parse(line);
-            if (typeof message.activity === 'string' || message.sessionProgress) onMessage(message);
+            if (typeof message.activity === 'string' || message.sessionProgress) {
+              // A refresh names each account as it starts on it. The limit is for one account,
+              // so a slow one never costs the readings of the others, which are saved at the end.
+              if (request.command === 'action' && request.action === 'refresh') timeout.refresh();
+              onMessage(message);
+            }
             else response = message;
           } catch {
             child.kill();

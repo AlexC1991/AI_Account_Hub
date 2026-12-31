@@ -1,3 +1,22 @@
+# AI Account Hub 1.4.7
+
+Release date: 31 December 2026
+
+Installed (Electron) app. The Python app's source gets the longer Claude check
+and the "limit reached" fix; its version stays at 1.4.0.
+
+- Fixed repeated Claude Code notifications while the weekly limit was used up.
+  They were refresh problem cards: checking Claude's usage takes about 30
+  seconds with a lot of recent sessions, and the app gave up after 45. It now
+  waits up to 150 seconds.
+- A refresh problem gets a notification only after three failed checks in a
+  row, and only once until a check works again.
+- A failed check no longer hides a "limit reached" or "ready again"
+  notification that follows it.
+- One slow account no longer loses the readings of the others in a refresh.
+- The optional "resets soon" notice skips a 5-hour reset while the weekly limit
+  is used up.
+
 # AI Account Hub 1.4.6
 
 Release date: 23 December 2026

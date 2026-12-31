@@ -383,6 +383,20 @@ class BridgeTests(unittest.TestCase):
                 self.assertFalse(row["accountPlan"])
                 self.assertEqual(bridge.grok.linked_login(home)[1],home)
 
+    def test_every_failed_grok_check_has_its_own_time(self):
+        spec = importlib.util.spec_from_file_location("hub_grok_failed_test_bridge", BRIDGE)
+        bridge = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bridge)
+        row = {"id": "g", "provider": "cursor", "lastLimitsRefreshUtc": "2026-12-28T00:00:00+00:00"}
+        times = ["2026-12-28T05:00:00+00:00", "2026-12-28T05:05:00+00:00"]
+        seen = []
+        with patch.object(bridge.grok, "refresh", return_value=(False, "Grok Build was not found.")), \
+                patch.object(bridge.core, "iso_utc_now", side_effect=times):
+            for _ in times:
+                self.assertEqual(bridge.grok_action(row, "refresh"), (False, "Grok Build was not found."))
+                seen.append(row["lastLimitsRefreshUtc"])
+        self.assertEqual(seen, times)
+
     def test_grok_weekly_reading_preserves_profile_id_and_records_provider_reset(self):
         spec = importlib.util.spec_from_file_location("hub_grok_usage_test", BRIDGE)
         bridge = importlib.util.module_from_spec(spec)
