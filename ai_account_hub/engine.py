@@ -28,6 +28,10 @@ from ai_account_hub import platform_adapter
 
 _logger = logging.getLogger(__name__)
 
+# `claude -p /usage` reads the last week of local Claude sessions before it answers:
+# about 30 seconds for 5 GB of them, and longer while the disk is busy.
+CLAUDE_USAGE_TIMEOUT = 150
+
 
 from ai_account_hub.engine_claude_desktop import _ClaudeDesktopMixin
 
@@ -127,7 +131,7 @@ class HubEngine(_ClaudeDesktopMixin):
         workspace.mkdir(parents=True, exist_ok=True)
         process = L.run_capture(
             self.claude_code_path, ["-p", "/usage", "--output-format", "json"], workspace,
-            env={"CLAUDE_CONFIG_DIR": str(L.claude_profile_home(profile))}, timeout=45,
+            env={"CLAUDE_CONFIG_DIR": str(L.claude_profile_home(profile))}, timeout=CLAUDE_USAGE_TIMEOUT,
         )
         stdout, stderr = process.stdout.strip(), process.stderr.strip()
         if process.returncode != 0:

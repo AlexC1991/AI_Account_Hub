@@ -167,6 +167,42 @@ def test_active_ready_to_not_ready_transition_warns_once(monkeypatch) -> None:
     ) == []
 
 
+def test_failed_check_is_not_a_reading(monkeypatch) -> None:
+    monkeypatch.setattr(data, "account_state", lambda profile: profile["testState"])
+    active = {"codex:test"}
+
+    def titles(*steps, start_active=active):
+        monitor = AccountNotificationMonitor()
+        monitor.evaluate([_profile(**steps[0])], start_active)
+        return [
+            event.title
+            for step in steps[1:]
+            for event in monitor.evaluate([_profile(**step)], active)
+        ]
+
+    # A limit reached around a failed check still has its card.
+    assert titles(
+        {"session_used": 80},
+        {"state": "error", "session_used": 80},
+        {"state": "not_ready", "session_used": 100},
+    ) == ["Active account limit reached"]
+    assert titles(
+        {"state": "not_ready", "session_used": 100},
+        {"state": "error", "session_used": 100},
+        {"session_used": 2},
+    ) == ["Account ready again"]
+    # So does switching to a low account.
+    assert titles(
+        {"session_used": 92},
+        {"state": "error", "session_used": 92},
+        {"session_used": 92},
+        start_active=set(),
+    ) == ["5-hour limit running low"]
+    # Used up all week with a check failing now and then: nothing to report.
+    out = {"state": "not_ready", "session_used": 0, "weekly_used": 100}
+    assert titles(out, *[{**out, "state": "error"}, out] * 4) == []
+
+
 def test_notification_settings_dialog_and_normalization() -> None:
     assert normalize_notification_settings(None) == NOTIFICATION_SETTING_DEFAULTS
     app = QApplication.instance() or QApplication([])

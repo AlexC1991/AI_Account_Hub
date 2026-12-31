@@ -573,7 +573,11 @@ def save_profile(request: dict) -> dict:
 
 def grok_action(row: dict, action: str, report=None) -> tuple[bool, str]:
     if action == "refresh":
-        return grok.refresh(row, report)
+        before = row.get("lastLimitsRefreshUtc")
+        result = grok.refresh(row, report)
+        if not result[0] and row.get("lastLimitsRefreshUtc") == before:  # each failed check has its own time
+            row["lastLimitsRefreshUtc"] = core.iso_utc_now()
+        return result
     if action in {"status", "doctor"}:
         return grok.update_login(row)
     return grok.launch(row, action, backend())

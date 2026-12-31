@@ -132,14 +132,65 @@ test('settings switches turn each event off', () => {
   assert.deepEqual(quiet.evaluate([profile({state:'ready'})], []), []);
 });
 
-test('sign-in and refresh problems', () => {
+test('sign-in problems', () => {
   const monitor = new NotificationMonitor({});
   monitor.evaluate([profile()], []);
   assert.equal(monitor.evaluate([profile({state:'login'})], [])[0].title, 'Sign-in needed');
-  assert.equal(monitor.evaluate([profile({state:'error', lastLimitsError:'Token expired'})], [])[0].message, 'Token expired');
+  assert.deepEqual(monitor.evaluate([profile({state:'login'})], []), []);
   const off = new NotificationMonitor({notificationProblems:false});
   off.evaluate([profile()], []);
   assert.deepEqual(off.evaluate([profile({state:'login'})], []), []);
+});
+
+const at = (minute) => ({lastLimitsRefreshUtc:new Date(Date.UTC(2026, 11, 28, 5, minute)).toISOString()});
+const failedCheck = (minute, rest) => profile({state:'error', lastLimitsError:'timed out', ...at(minute), ...rest});
+
+test('single failed checks while the weekly limit is used up send nothing', () => {
+  // 28-31 December: weekly at 0%, the 5-hour window full, and one check in many timing out.
+  const monitor = new NotificationMonitor({});
+  const out = {state:'not_ready', session:0, weekly:100};
+  monitor.evaluate([profile({...out, ...at(0)})], ['codex:test']);
+  const sent = [];
+  for (let round = 0; round < 6; round += 1) {
+    sent.push(...monitor.evaluate([failedCheck(round * 60 + 5, {session:0, weekly:100})], ['codex:test']));
+    sent.push(...monitor.evaluate([profile({...out, ...at(round * 60 + 10)})], ['codex:test']));
+  }
+  assert.deepEqual(sent, []);
+  assert.equal(monitor.evaluate([profile({session:3, weekly:0, ...at(600)})], ['codex:test'])[0].title, 'Account ready again');
+});
+
+test('a lasting refresh problem has one card, until a check works again', () => {
+  const monitor = new NotificationMonitor({});
+  monitor.evaluate([profile(at(0))], []);
+  assert.deepEqual(monitor.evaluate([failedCheck(5)], []), []);
+  // The same failure read again (dashboard, tray) is not another failed check.
+  for (let i = 0; i < 5; i += 1) assert.deepEqual(monitor.evaluate([failedCheck(5)], []), []);
+  assert.deepEqual(monitor.evaluate([failedCheck(10)], []), []);
+  const events = monitor.evaluate([failedCheck(15)], []);
+  assert.deepEqual(events.map((event) => event.title), ['Account refresh problem']);
+  assert.equal(events[0].message, 'timed out');
+  assert.deepEqual(monitor.evaluate([failedCheck(20)], []), []);
+  monitor.evaluate([profile(at(25))], []);
+  assert.deepEqual([30, 35, 40].map((minute) => monitor.evaluate([failedCheck(minute)], []).length), [0, 0, 1]);
+  const off = new NotificationMonitor({notificationProblems:false});
+  off.evaluate([profile(at(0))], []);
+  assert.deepEqual([5, 10, 15, 20].flatMap((minute) => off.evaluate([failedCheck(minute)], [])), []);
+});
+
+test('a failed check does not hide the change on either side of it', () => {
+  const active = ['codex:test'];
+  const limit = new NotificationMonitor({});
+  limit.evaluate([profile({session:80})], active);
+  limit.evaluate([failedCheck(5, {session:80})], active);
+  assert.deepEqual(limit.evaluate([profile({state:'not_ready', session:100})], active).map((event) => event.title), ['Active account limit reached']);
+  const reset = new NotificationMonitor({});
+  reset.evaluate([profile({state:'not_ready', session:100})], active);
+  reset.evaluate([failedCheck(5, {session:100})], active);
+  assert.deepEqual(reset.evaluate([profile({session:2})], active).map((event) => event.title), ['Account ready again']);
+  const switched = new NotificationMonitor({});
+  switched.evaluate([profile({session:92})], []);
+  switched.evaluate([failedCheck(5, {session:92})], active);
+  assert.deepEqual(switched.evaluate([profile({session:92})], active).map((event) => event.title), ['5-hour limit running low']);
 });
 
 test('hidden accounts stay quiet', () => {
@@ -160,6 +211,16 @@ test('reset reminders are planned for low or waiting windows only', () => {
   ], settings, now);
   assert.deepEqual(plans.map((plan) => plan.id + ':' + plan.window), ['a:session', 'c:weekly']);
   assert.equal(headsUpNotification(plans[0], now).title, '5-hour limit resets soon');
+});
+
+test('a 5-hour reset is not announced while the weekly limit is used up', () => {
+  const now = Date.parse('2026-12-28T02:00:00Z');
+  const plan = (weekly, weeklyLimitResetUtc) => plannedResets([profile({state:'not_ready', session:100, weekly,
+    shortLimitResetUtc:'2026-12-28T03:40:00Z', weeklyLimitResetUtc})], normalizeSettings({}), now)
+    .find((item) => item.window === 'session');
+  assert.equal(plan(100, '2027-01-02T03:00:00Z').blocked, true);
+  assert.equal(plan(100, '2026-12-28T03:00:00Z').blocked, false);
+  assert.equal(plan(40, '2027-01-02T03:00:00Z').blocked, false);
 });
 
 test('settings normalise like the Python dialog', () => {

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -177,7 +177,7 @@ class AccountNotificationMonitor:
         if self._settings["notificationsEnabled"]:
             for pid, now in current.items():
                 before = self._snapshots.get(pid)
-                if before is None:
+                if before is None or now.state == "error":
                     continue
                 notifications.extend(
                     self._account_events(
@@ -189,7 +189,19 @@ class AccountNotificationMonitor:
                     )
                 )
 
-        self._snapshots = current
+        # A failed check says nothing about usage, so the last real reading stays
+        # the one the next good reading is compared with. Otherwise a limit
+        # reached in between has no card.
+        kept = dict(current)
+        for pid, now in current.items():
+            if now.state != "error":
+                continue
+            before = self._snapshots.get(pid)
+            if before is not None:
+                kept[pid] = replace(before, name=now.name)
+            if pid not in self._active_ids:
+                active.discard(pid)
+        self._snapshots = kept
         self._active_ids = active
         self._held_ready = {
             pid: held for pid, held in self._held_ready.items() if pid in current
